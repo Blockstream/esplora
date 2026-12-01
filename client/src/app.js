@@ -233,6 +233,16 @@ const trackPendingBlockTemplateUpdate = (previous, template) => {
   return { template, key, transactionCount, delta: delta || null }
 }
 
+export const parseAssetListQuery = query => {
+  const startIndex = /^\d+$/.test(query.start_index) ? +query.start_index : 0
+  return {
+    start_index: Number.isSafeInteger(startIndex) ? startIndex : 0
+  , sort_field: query.sort_field != null ? query.sort_field : 'name'
+  , sort_dir: query.sort_dir != null ? query.sort_dir : 'asc'
+  , limit: /^\d+$/.test(query.limit) ? Math.min(Math.max(+query.limit, 1), 100) : 50
+  }
+}
+
 export const trackPendingBlockTemplateEvent = (previous, event) => {
   if (event.tipId != null) {
     return previous.template && previous.template.previousblockhash == event.tipId
@@ -327,12 +337,7 @@ export default function main(
   , assetsRoute$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets')
   , goAssets$ = assetsRoute$.filter(loc => !isAssetListQuery(loc.query))
   , goLegacyAssetList$ = assetsRoute$.filter(loc => isAssetListQuery(loc.query))
-  , goAssetList$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets/all').map(loc => ({
-      start_index: +loc.query.start_index || 0
-    , sort_field: loc.query.sort_field != null ? loc.query.sort_field : 'name'
-    , sort_dir: loc.query.sort_dir != null ? loc.query.sort_dir : 'asc'
-    , limit: +loc.query.limit || 50,
-    }))
+  , goAssetList$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets/all').map(loc => parseAssetListQuery(loc.query))
   , blindingReq$ = !(process.env.IS_ELEMENTS && process.browser) ? O.empty()
       : page$.map(loc => loc.hash.startsWith('#blinded=') ? loc.hash.substr(9) : null)
   // End Elements only
