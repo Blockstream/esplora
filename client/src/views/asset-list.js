@@ -105,7 +105,10 @@ const sortHeader = (label, field, className, { sort_field, sort_dir, reverseSort
   return <a className={className} href={`assets/all?sort_field=${field}&sort_dir=${reverseSortDir}`}>{label} {sortIcon}</a>;
 };
 
-const paginationControls = (total, startIndex, limit, pageLink) => {
+export const MAX_PAGINATION_PAGES = 1000;
+
+export const computePagination = (total, startIndex, limit, pageLink) => {
+  if (!(limit >= 1)) limit = 50;
   const maxVisibleButtons = 5,
     totalPage = Math.ceil(total / limit),
     curPage = startIndex / limit + 1,
@@ -136,7 +139,8 @@ const paginationControls = (total, startIndex, limit, pageLink) => {
   }
 
   const pageRanges = [];
-  for (let page = 0; page < totalPage; page++) {
+  const pageRangeCount = Math.min(totalPage, MAX_PAGINATION_PAGES);
+  for (let page = 0; page < pageRangeCount; page++) {
     const pageStartIndex = page * limit,
       start = pageStartIndex + 1,
       end = Math.min(pageStartIndex + limit, total);
@@ -144,7 +148,7 @@ const paginationControls = (total, startIndex, limit, pageLink) => {
     pageRanges.push({ pageStartIndex, start, end });
   }
 
-  const pagination = {
+  return {
     total,
     limit,
     pageLink,
@@ -159,7 +163,10 @@ const paginationControls = (total, startIndex, limit, pageLink) => {
     prevDisabled: startIndex === 0,
     nextDisabled: startIndex + limit >= total,
   };
+};
 
+const paginationControls = (total, startIndex, limit, pageLink) => {
+  const pagination = computePagination(total, startIndex, limit, pageLink);
   return (
     <div className="asset-list-pagination">
       {paginationDropdown(pagination)}
