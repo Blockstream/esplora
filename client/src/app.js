@@ -5,7 +5,10 @@ import {setAdapt} from '@cycle/run/lib/adapt';
 import { getMempoolDepth, getConfEstimate, calcSegwitFeeGains } from './lib/fees'
 import { summarizeBlockTemplate } from './lib/block-template'
 import { getPriceFeedApiBase } from './lib/high-value-assets'
-import { isBitcoinNetwork } from './lib/network'
+import { getLatestBitcoinPrice } from './lib/market'
+import { isBitcoinNetwork, isBitcoinOrLiquidMainnet } from './lib/network'
+import { normalizeSearchQuery } from './lib/search-query'
+import { debounceAutocompleteQueries, getAutocompletePlan } from './lib/search-autocomplete'
 import getPrivacyAnalysis from './lib/privacy-analysis'
 import {
   highValueAssetDefinitions,
@@ -38,8 +41,8 @@ import {
 import l10n, { defaultLang } from './l10n'
 import * as views from './views'
 
-const highValueAssetCategory = assetId => `dashboard-high-value-asset-${assetId}`
-    , highValueAssetPriceCategory = assetId => `dashboard-high-value-asset-price-${assetId}`
+const highValueAssetCategory = assetId => `high-value-asset-${assetId}`
+    , highValueAssetPriceCategory = assetId => `high-value-asset-price-${assetId}`
     , apiBase = (process.env.API_URL || '/api').replace(/\/+$/, '')
     , bitcoinMarketChartUrl = process.env.BITCOIN_MARKET_CHART_URL || 'https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=1&interval=hourly'
     , blockTemplatePollIntervalMs = pollIntervalsMs.fast
@@ -72,7 +75,23 @@ const highValueAssetCategory = assetId => `dashboard-high-value-asset-${assetId}
       ], [])
 
 const reservedPaths = [ 'mempool', 'assets', 'search' ]
+    , recentAssetsCount = 10
+    , assetListQueryKeys = [ 'start_index', 'sort_field', 'sort_dir', 'limit' ]
+    , isAssetListQuery = query => assetListQueryKeys.some(key => query[key] != null)
     , NEW_TABLE_ENTRY_MS = 2000
+    , initialAutocompleteState = {
+        query: '',
+        results: [],
+        loading: false,
+        focused: false,
+        dismissed: false,
+        activeIndex: -1,
+        resolvedQuery: null
+      }
+    , sameAutocompleteView = (a, b) =>
+        a.loading == b.loading && a.focused == b.focused && a.dismissed == b.dismissed
+        && a.activeIndex == b.activeIndex
+        && (a.results == b.results || !a.results.length && !b.results.length)
 
 // Make driver source observables rxjs5-compatible via rxjs-compat
 setAdapt(stream => O.from(stream))
@@ -156,6 +175,38 @@ export const parseTipHeight = text => {
   return Number.isSafeInteger(height) && height >= 0 ? height : null
 }
 
+const isUnconfirmedTx = tx => !!tx && !tx.status.confirmed
+
+const pendingBlockDetailsAreOpen = ({ query }) => query['pending-block'] !== 'collapsed'
+
+const pageScrollKey = ({ key, state }) =>
+  state && state.scrollKey !== undefined ? state.scrollKey : key
+
+const replaceQueryWithoutRouting = (page, search) => ({
+  type: 'replace',
+  pathname: page.pathname,
+  hash: page.hash,
+  search,
+  // Updating URL details (like ?expand) shouldn't trigger routing. Keep this one-off flag outside state so it isn't persisted.
+  noRouting: true,
+  state: { ...page.state, scrollKey: pageScrollKey(page) ?? null }
+})
+
+const isBitcoinUsdValuePage = pathname =>
+  pathname == '/' || pathname == '/tx/recent' || pathname == '/mempool'
+  || /^\/(tx|block)\/[a-f0-9]{64}\/?$/i.test(pathname)
+  || /^\/address\/[^/]+\/?$/.test(pathname)
+  || (!!process.env.IS_ELEMENTS && /^\/asset\/[a-f0-9]{64}\/?$/i.test(pathname))
+
+// Keep a trigger only when `ms` has passed since the last kept trigger.
+const skipWhileFresh = (ms, now, trigger$) =>
+  trigger$
+    .scan(({ sentAt }) => {
+      const at = now()
+      return at - sentAt >= ms ? { sentAt: at, send: true } : { sentAt, send: false }
+    }, { sentAt: -Infinity })
+    .filter(({ send }) => send)
+
 export const subsequentTipHeights = tipHeight$ =>
   tipHeight$.distinctUntilChanged().skip(1)
 
@@ -210,7 +261,7 @@ export const trackPendingBlockTemplateEvent = (previous, event) => {
 }
 
 export default function main(
-  { DOM, HTTP, route, storage, scanner: scan$, search: searchResult$, blinding: unblinded$ },
+  { DOM, HTTP, route, storage, scanner: scan$, search: searchResult$, autocomplete: autocompleteResult$, blinding: unblinded$ },
   {
     pollingEnabled=process.browser,
     pollingScheduler,
@@ -246,6 +297,10 @@ export default function main(
 
   /// User actions
   , page$     = route()
+  , bitcoinUsdValuePage$ = page$
+      .map(({ pathname }) => pathname.replace(/\/$/, '') || '/')
+      .map(pathname => isBitcoinOrLiquidMainnet && isBitcoinUsdValuePage(pathname) ? pathname : null)
+      .distinctUntilChanged()
   , goHome$ = route('/')
   , goAPILanding$= route('/explorer-api')
   , goBlocks$   = route('/blocks/recent').map(loc => ({ start_height: loc.query.start != null ? +loc.query.start : null }))
@@ -269,7 +324,10 @@ export default function main(
     , last_txids: parseHashes(loc.query.txids)
     , est_chain_seen_count: +loc.query.c || 0
     }))
-  , goAssetList$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets').map(loc => ({
+  , assetsRoute$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets')
+  , goAssets$ = assetsRoute$.filter(loc => !isAssetListQuery(loc.query))
+  , goLegacyAssetList$ = assetsRoute$.filter(loc => isAssetListQuery(loc.query))
+  , goAssetList$ = !process.env.IS_ELEMENTS ? O.empty() : route('/assets/all').map(loc => ({
       start_index: +loc.query.start_index || 0
     , sort_field: loc.query.sort_field != null ? loc.query.sort_field : 'name'
     , sort_dir: loc.query.sort_dir != null ? loc.query.sort_dir : 'asc'
@@ -282,11 +340,29 @@ export default function main(
 
   // three ways to search: via the form, using the short /<query> search URL and using the QR scanner.
   // this triggers a redirect to /search?q=<query>, which then triggers the search itself.
+  , searchSubmit$ = on('.search', 'submit')
+      .map(e => e.target.querySelector('[name=q]').value)
+      .share()
   , searchQuery$ = O.merge(
-      on('.search', 'submit').map(e => e.target.querySelector('[name=q]').value)
+      searchSubmit$
     , route('/:q([a-zA-Z0-9]+)').map(loc => loc.params.q).filter(q => !reservedPaths.includes(q))
     , scan$
     )
+
+  , autocompleteInput$ = on('.search-bar-input', 'input')
+      .map(e => normalizeSearchQuery(e.ownerTarget.value))
+  , autocompleteFocus$ = on('.search-bar-input', 'focus')
+  , autocompleteText$ = O.merge(
+      autocompleteInput$
+    , autocompleteFocus$.map(e => normalizeSearchQuery(e.ownerTarget.value))
+    )
+  , autocompleteBlur$ = on('.search', 'focusout')
+      .filter(e => !e.relatedTarget || !e.ownerTarget.contains(e.relatedTarget))
+  , autocompleteKeydown$ = on('.search-bar-input', 'keydown')
+      .filter(e => !e.isComposing && [ 'ArrowDown', 'ArrowUp', 'Enter', 'Escape' ].includes(e.key))
+      .share()
+  , autocompleteOptionFocus$ = on('[data-autocomplete-index]', 'focus')
+      .map(e => +e.ownerTarget.dataset.autocompleteIndex)
 
   // auto-expand when opening with "#expand"
   , expandTx$ = route('/tx/:txid').filter(loc => loc.query.expand).map(loc => loc.params.txid)
@@ -327,6 +403,89 @@ export default function main(
 
   // the translation function for the currently selected language
   , t$ = lang$.map(lang => l10n[lang] || l10n[defaultLang])
+
+  , autocomplete$ = O.merge(
+      autocompleteText$.map(query => state => query == state.query
+        ? {
+            ...state,
+            loading: state.loading
+              || (state.dismissed && query != state.resolvedQuery && getAutocompletePlan(query).kind != 'none'),
+            focused: true,
+            dismissed: false
+          }
+        : ({
+        ...state,
+        query,
+        results: [],
+        loading: getAutocompletePlan(query).kind != 'none',
+        focused: true,
+        dismissed: false,
+        activeIndex: -1
+      }))
+    , autocompleteBlur$.mapTo(state => ({
+        ...state,
+        loading: false,
+        focused: false,
+        dismissed: true,
+        activeIndex: -1
+      }))
+    , autocompleteOptionFocus$.map(activeIndex => state => ({
+        ...state,
+        focused: true,
+        dismissed: false,
+        activeIndex
+      }))
+    , autocompleteResult$.map(result => state => result.query != state.query ? state : ({
+        ...state,
+        results: result.results,
+        loading: state.focused && !state.dismissed && result.loading,
+        activeIndex: -1,
+        resolvedQuery: result.loading || result.failed ? state.resolvedQuery : result.query
+      }))
+    , autocompleteKeydown$
+        .filter(e => e.key != 'Enter')
+        .map(e => state => {
+          if (e.key == 'Escape') {
+            if (state.dismissed) return state
+            if (state.loading || state.results.length) e.preventDefault()
+            return { ...state, loading: false, dismissed: true, activeIndex: -1 }
+          }
+
+          if (!state.results.length) return state
+
+          e.preventDefault()
+          const offset = e.key == 'ArrowDown' ? 1 : -1
+              , activeIndex = state.activeIndex < 0
+                ? (offset > 0 ? 0 : state.results.length-1)
+                : (state.activeIndex + offset + state.results.length) % state.results.length
+
+          return { ...state, dismissed: false, activeIndex }
+        })
+    , O.merge(page$, searchSubmit$).mapTo(state => ({
+        ...state,
+        loading: false,
+        focused: false,
+        dismissed: true,
+        activeIndex: -1
+      }))
+    )
+      .startWith(state => state)
+      .scan((state, mod) => mod(state), initialAutocompleteState)
+      .shareReplay(1)
+
+  // Cancels pending lookups once dismissed, but keeps settled queries so refocusing reuses their results
+  , autocompleteQuery$ = debounceAutocompleteQueries(autocomplete$.map(state =>
+      state.loading || state.query == state.resolvedQuery ? state.query : ''))
+
+  , selectAutocomplete$ = autocompleteKeydown$
+      .filter(e => e.key == 'Enter')
+      .withLatestFrom(autocomplete$, (event, state) => {
+        const result = state.focused && !state.dismissed && state.results[state.activeIndex]
+        if (result) event.preventDefault()
+        return result
+      })
+      .filter(Boolean)
+      .share()
 
   // Scanner state (on/off)
   , scanning$ = O.merge(
@@ -395,8 +554,17 @@ export default function main(
     ).startWith(null).scan((S, mod) => mod(S))
 
   // Single TX
-  , tx$ = reply('tx').merge(goTx$.mapTo(null)).startWith(null)
-  , txBlock$ = reply('tx-block').merge(goTx$.mapTo(null)).startWith(null)
+  , tx$ = O.merge(
+      reply('tx').map(tx => _ => tx),
+      reply('tx-status', true).map(r => tx =>
+        isUnconfirmedTx(tx) && tx.txid == r.request.txid && r.body.confirmed
+          ? { ...tx, status: r.body } : tx),
+      page$.mapTo(_ => null)
+    ).scan((tx, update) => update(tx), null)
+      .startWith(null)
+      // unchanged status replies must not re-emit view$ and poll keys
+      .distinctUntilChanged()
+  , txBlock$ = reply('tx-block').merge(page$.mapTo(null)).startWith(null)
 
   // Predecessor metadata for confirmed block interval calculations
   , previousBlock$ = reply('previous-block')
@@ -406,11 +574,9 @@ export default function main(
   // Currently collapsed tx/block ("details")
   , openTx$ = togTx$.startWith(null).scan((prev, txid) => prev == txid ? null : txid)
   , openBlock$ = togBlock$.startWith(null).scan((prev, blockhash) => prev == blockhash ? null : blockhash)
-  , pendingBlockDetailsOpen$ = togPendingBlockDetails$
-      .mapTo(open => !open)
-      .merge(page$.mapTo(_ => false))
-      .startWith(false)
-      .scan((open, mod) => mod(open))
+  , pendingBlockDetailsOpen$ = route.all$
+      .map(pendingBlockDetailsAreOpen)
+      .distinctUntilChanged()
 
   // Spending txs map (reset on every page nav)
   , spends$ = O.merge(
@@ -438,8 +604,7 @@ export default function main(
         tipId: null
       })
 
-  // dashboard
-  , dashboardHighValueAssets$ = !showHighValueAssets
+  , highValueAssets$ = !showHighValueAssets
       ? O.of({})
       : O.merge(...highValueAssetDefinitions.reduce((replies, asset) => [
           ...replies,
@@ -465,7 +630,7 @@ export default function main(
   , dashboardState$ = O.combineLatest(
       blocks$,
       mempoolRecent$,
-      dashboardHighValueAssets$,
+      highValueAssets$,
       (blks, txs, highValueAssets) => ({
         dashblocks: blks.slice(0, 5),
         dashTxs: txs.slice(0, 11),
@@ -492,6 +657,7 @@ export default function main(
 
   // Bitcoin price chart data
   , bitcoinMarketChart$ = reply('bitcoin-market-chart').startWith(null)
+  , bitcoinPrice$ = bitcoinMarketChart$.map(getLatestBitcoinPrice).distinctUntilChanged().shareReplay(1)
 
   // Transaction analysis
   , txAnalysis$ = tx$.filter(Boolean)
@@ -522,6 +688,7 @@ export default function main(
   // Assets List State
   , assetList$ = !process.env.IS_ELEMENTS ? O.empty() :
       reply('assetlist', true).map(r => ({ assets: r.body, total: r.headers['x-total-results'] || 493 }))
+  , recentAssets$ = !process.env.IS_ELEMENTS ? O.empty() : reply('recent-assets')
 
   // The minimally required data to start rendering the UI
   // In elements, we block rendering until the assetMap is loaded. Otherwise, we can start immediately.
@@ -540,6 +707,7 @@ export default function main(
                   , goPush$.mapTo('pushtx')
                   , goScan$.mapTo('scan')
                   , goMempool$.mapTo('mempool')
+                  , goAssets$.mapTo('assets')
                   , goAssetList$.mapTo('assetList')
                   , error$.mapTo('error'))
       .combineLatest(isReady$, loading$, (view, isReady, loading) =>
@@ -559,7 +727,7 @@ export default function main(
   , mempoolPollKey$ = O.combineLatest(view$, tx$, (view, tx) =>
       view == 'dashBoard' || view == 'mempool'
         ? view
-        : view == 'tx' && tx && !tx.status.confirmed
+        : view == 'tx' && isUnconfirmedTx(tx)
           ? tx.txid
           : null)
 
@@ -575,6 +743,21 @@ export default function main(
           dashboardNewBlock$,
           pollingScheduler
         ).filter(pollIndex => pollIndex == 0 || hasFocus())
+
+  , highValueAssetFetch$ = !showHighValueAssets ? O.empty() : O.merge(
+      O.merge(goHome$, pollViewing(pollIntervalsMs.slow, 'dashBoard', view$)).mapTo(true)
+    , O.merge(
+        view$.map(view => view == 'assets').distinctUntilChanged().filter(Boolean)
+      , pollViewing(pollIntervalsMs.standard, 'assets', view$)
+      ).mapTo(false)
+    )
+    .scan(({ sentAt }, ignoreFreshness) => {
+      const now = pollingScheduler ? pollingScheduler.now() : Date.now()
+      return ignoreFreshness || now - sentAt >= pollIntervalsMs.slow
+        ? { sentAt: now, send: true }
+        : { sentAt, send: false }
+    }, { sentAt: -Infinity, send: false })
+    .filter(({ send }) => send)
 
   , dashboardEpochStartHeight$ = dashboardLatestBlock$
       .map(block => block.height - (block.height % difficultyPeriod))
@@ -592,6 +775,7 @@ export default function main(
                    , tx$.filter(notNully).withLatestFrom(t$, (tx, t) => t`Transaction: ${tx.txid}`)
                    , addr$.filter(notNully).withLatestFrom(goAddr$, t$, (_, goAddr, t) => t`Address: ${goAddr.display_addr}`)
                    , asset$.filter(notNully).withLatestFrom(t$, (asset, t) => t`Asset: ${asset.asset_id}`)
+                   , goAssets$.withLatestFrom(t$, (_, t) => t`Registered assets`)
                    , goAssetList$.withLatestFrom(t$, (_, t) => t`Registered assets`)
                    , goPush$.withLatestFrom(t$, (_, t) => t`Broadcast transaction`)
                    , goMempool$.withLatestFrom(t$, (_, t) => t`Mempool`)
@@ -604,10 +788,11 @@ export default function main(
                      , dashboardEpochStartBlock$, dashboardPreviousDifficultyBlock$
                      , newBlockEntries$, newTxEntries$
                      , goBlock$, block$, blockStatus$, blockTxs$, nextBlockTxs$, prevBlockTxs$, openBlock$
-                     , mempool$, mempoolRecent$, feeEst$, bitcoinMarketChart$
+                     , mempool$, mempoolRecent$, feeEst$, bitcoinMarketChart$, bitcoinPrice$
                      , tx$, txBlock$, previousBlock$, txAnalysis$, openTx$
                      , goAddr$, addr$, addrTxs$, addrQR$
-                     , assetMap$, assetList$, goAssetList$, goAsset$, asset$, assetTxs$, unblinded$
+                     , assetMap$, assetList$, goAssetList$, recentAssets$, highValueAssets$, goAsset$, asset$, assetTxs$, unblinded$
+                     , autocomplete$: autocomplete$.distinctUntilChanged(sameAutocompleteView)
                      , isReady$, loading$, page$, view$, title$
                      })
 
@@ -618,8 +803,8 @@ export default function main(
     )
     .map(Boolean).distinctUntilChanged()
     .withLatestFrom(route.all$)
-    .filter(([ expand, page ]) => page.query.expand != expand)
-    .map(([ expand, page ]) => [ page.pathname, page.hash, updateQuery(page.query, { expand }) ])
+    .filter(([ expand, page ]) => !!page.query.expand != expand)
+    .map(([ expand, page ]) => replaceQueryWithoutRouting(page, updateQuery(page.query, { expand })))
 
   /// Sinks
 
@@ -632,6 +817,13 @@ export default function main(
 
     // fetch single tx (including confirmation status)
     , goTx$.map(txid        => ({ category: 'tx',         method: 'GET', path: `/tx/${txid}` }))
+
+    // Refresh unconfirmed transactions on observed tip-height changes,
+    // reusing the existing tip poll.
+    , !pollingEnabled ? O.empty() : subsequentTipHeight$
+        .withLatestFrom(view$, tx$, (_, view, tx) => ({ view, tx }))
+        .filter(({ view, tx }) => view == 'tx' && isUnconfirmedTx(tx))
+        .map(({ tx })         => ({ category: 'tx-status', method: 'GET', path: `/tx/${tx.txid}/status`, txid: tx.txid, bg: true }))
 
     // fetch the block containing a confirmed tx
     , tx$.filter(tx         => tx && tx.status && tx.status.confirmed && tx.status.block_hash)
@@ -725,8 +917,20 @@ export default function main(
       )
        .mapTo(                 { category: 'recent',     method: 'GET', path: '/mempool/recent', bg: true })
 
-    // the market chart contains hourly samples and uses the slow cadence
-    , pollViewing(pollIntervalsMs.slow, 'dashBoard', view$)
+    // One shared feed supplies the chart and all mainnet BTC/LBTC amounts. Its
+    // timer spans all price pages, and page entry reuses a price requested
+    // within the slow interval. Other networks keep dashboard-only fetching.
+    , (isBitcoinOrLiquidMainnet
+        ? skipWhileFresh(
+            pollIntervalsMs.slow,
+            () => pollingScheduler ? pollingScheduler.now() : Date.now(),
+            O.merge(
+              bitcoinUsdValuePage$.filter(Boolean),
+              pollActive(pollIntervalsMs.slow, bitcoinUsdValuePage$.map(page => page ? true : null))
+            )
+          )
+        : O.merge(goHome$, pollViewing(pollIntervalsMs.slow, 'dashBoard', view$))
+      )
         .mapTo({ category: 'bitcoin-market-chart', method: 'GET', path: bitcoinMarketChartUrl, bg: true })
 
     // Refresh the pending block template while the dashboard remains open. A new
@@ -737,13 +941,9 @@ export default function main(
     , goHome$.flatMap(_ =>  [{ category: 'blocks',    method: 'GET', path: '/blocks' }
                               , { category: 'recent',    method: 'GET', path: '/mempool/recent' }
                               , { category: 'fee-est',    method: 'GET', path: '/fee-estimates' }
-                              , { category: 'mempool',    method: 'GET', path: '/mempool' }
-                              , { category: 'bitcoin-market-chart', method: 'GET', path: bitcoinMarketChartUrl, bg: true }])
+                              , { category: 'mempool',    method: 'GET', path: '/mempool' }])
 
-    // fetch asset stats and USD prices only while viewing the Liquid dashboard
-    , !showHighValueAssets ? O.empty() :
-        O.merge(goHome$, pollViewing(pollIntervalsMs.slow, 'dashBoard', view$))
-          .flatMap(_ => highValueAssetRequests)
+    , highValueAssetFetch$.flatMap(_ => highValueAssetRequests)
     //
     // elements/liquid only
     //
@@ -755,6 +955,9 @@ export default function main(
     // fetch asset list
     , goAssetList$.map(d => ({ category: 'assetlist',  method: 'GET', path: '/assets/registry'
           , query: { sort_field: d.sort_field, sort_dir: d.sort_dir, limit: d.limit, start_index: d.start_index } }))
+
+    , goAssets$.mapTo({ category: 'recent-assets', method: 'GET', path: '/assets/registry'
+          , query: { sort: 'created_at_desc', limit: recentAssetsCount } })
 
     // fetch asset and its txs
     , !process.env.IS_ELEMENTS ? O.empty() :
@@ -778,10 +981,17 @@ export default function main(
   // Route navigation sink
   , navto$ = O.merge(
       searchResult$.filter(Boolean).map(result => ({ type: 'replace', ...result }))
+    , selectAutocomplete$.map(result => ({ type: 'push', pathname: result.pathname }))
     , byHeight$.map(hash => ({ type: 'replace', pathname: `/block/${hash}` }))
+    , goLegacyAssetList$.map(loc => ({ type: 'replace', pathname: '/assets/all', search: (loc.search || '').replace(/^\?/, '') }))
     , pushedtx$.map(txid => ({ type: 'push', pathname: `/tx/${txid}` }))
     , selectBlockGridTx$.map(txid => ({ type: 'push', pathname: `/tx/${txid}` }))
-    , updateQuery$.map(([ pathname, hash, qs ]) => ({ type: 'replace', pathname, hash, search: qs, state: { noRouting: true } }))
+    , updateQuery$
+    , togPendingBlockDetails$
+        .withLatestFrom(route.all$, (_, page) => page)
+        .filter(page => page.pathname == '/')
+        .map(page => replaceQueryWithoutRouting(page,
+          updateQuery(page.query, { 'pending-block': pendingBlockDetailsAreOpen(page) ? 'collapsed' : false })))
     , searchQuery$.map(q => ({ type: 'push', pathname: '/search', search: `q=${encodeURIComponent(dropBlindingFragment(q))}` }))
   )
 
@@ -790,6 +1000,7 @@ export default function main(
       , state$, view$, block$, blockTxs$, blocks$, tx$, txBlock$, txAnalysis$, spends$, addr$
       , tipHeight$, error$, loading$
       , goSearch$, searchResult$, copy$, store$, navto$, scanning$, scan$, selectBlockGridTx$
+      , autocomplete$, autocompleteQuery$, autocompleteResult$, selectAutocomplete$
       , assetMap$,  goAssetList$, assetList$
       , req$, reply$: dropErrors(HTTP.select()).map(r => [ r.request.category, r.req.method, r.req.url, r.body||r.text, r ]) })
 
@@ -799,9 +1010,14 @@ export default function main(
     // Click-to-copy
     if (navigator.clipboard) copy$.subscribe(text => navigator.clipboard.writeText(text))
 
-    // Switch stylesheet based on current language
-    const stylesheet = document.querySelector('link[href="style.css"]')
-    t$.map(t => t`style.css`).distinctUntilChanged().subscribe(styleSrc =>
+    // Keep the existing translation's RTL marker, but resolve URLs from the rendered link.
+    const stylesheet = document.querySelector('link[rel="stylesheet"][data-ltr]')
+      || document.querySelector('link[rel="stylesheet"]') // HTML cached before hashing was introduced
+    t$.map(t => {
+      const rtl = t`style.css` === 'style-rtl.css'
+      return stylesheet.getAttribute(rtl ? 'data-rtl' : 'data-ltr')
+        || (process.env.STATIC_ROOT || '') + (rtl ? 'style-rtl.css' : 'style.css')
+    }).distinctUntilChanged().subscribe(styleSrc =>
       stylesheet.getAttribute('href') != styleSrc && (stylesheet.href = styleSrc))
 
     // Apply language and text direction to root element
@@ -811,7 +1027,7 @@ export default function main(
     })
 
     // Reset scrolling when navigating to a new page (but not when hitting 'back')
-    page$.startWith([ ]).scan((prevKeys, loc) => [ ...prevKeys.slice(0, 15), loc.key ])
+    page$.startWith([ ]).scan((prevKeys, loc) => [ ...prevKeys.slice(0, 15), pageScrollKey(loc) ?? null ])
       .filter(keys => keys.length && !keys.slice(0, -1).includes(last(keys)))
       .subscribe(_ => window.scrollTo(0, 0))
 
@@ -830,6 +1046,9 @@ export default function main(
     })
 
     on('.table-copy-button', 'click', { preventDefault: true }).subscribe(e => e.stopPropagation())
+
+    // Keep focus in the search input so clicking the dropdown doesn't dismiss it before the click lands
+    on('.search-autocomplete-results', 'mousedown', { preventDefault: true }).subscribe()
 
     const closeOpenTooltips = except => {
       document.querySelectorAll('.tooltip.tooltip-open').forEach(tooltip => {
@@ -861,12 +1080,6 @@ export default function main(
 
     on('.toggle-container', 'click').subscribe(({ ownerTarget: burgerMenu }) => {
       burgerMenu.classList.toggle('open-menu');
-    })
-
-    on('.announcement-banner-close', 'click').subscribe(_ => {
-      document.cookie = 'liquid_banner_dismissed=1; path=/; max-age=31536000; SameSite=Lax'
-      const banner = document.querySelector('.announcement-banner')
-      if (banner) banner.style.display = 'none'
     })
 
     const closeNetworkMenus = () => {
@@ -921,6 +1134,7 @@ export default function main(
   , route: navto$
   , storage: store$
   , search: goSearch$
+  , autocomplete: autocompleteQuery$
   , scanner: scanning$
   , title: title$
   , state: state$

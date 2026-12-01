@@ -16,7 +16,8 @@ const LandingPage = ({ t, ...S }) => {
     const logos = logoSources
     return  layout(
     <div className="landing-page">
-        <script src={`${staticRoot}/js/infinite-scroll.js`} async></script>
+        {/* Read at render time: the prerender server sets it from the manifest at startup. */}
+        <script src={`${staticRoot}${process.env.INFINITE_SCROLL_ASSET || 'js/infinite-scroll.js'}`} async></script>
         <div className="blur-orange"></div>
         <div className="blur-green"></div>
         <div className="laser-lines"></div>

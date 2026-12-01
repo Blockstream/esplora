@@ -4,7 +4,7 @@ import vinView from "./tx-vin";
 import voutView from "./tx-vout";
 import privacyAnalysisView from "./tx-privacy-analysis";
 import segwitGainsView from "./tx-segwit-gains";
-import { formatSat, formatTime, formatVMB, formatNumber } from "./util";
+import { formatSat, formatSatWithUsd, formatTime, formatVMB, formatNumber } from "./util";
 import {
   isAllUnconfidential,
   isAllNative,
@@ -25,6 +25,7 @@ import { StatusBadge, StatusDot } from "../components/status-badge";
 import { Tooltip } from "../components/tooltip";
 import BlockDetailsCard from "../components/block-details-card";
 import { targetBlockIntervalSeconds } from "../const";
+import { isBitcoinOrLiquidMainnet } from "../lib/network";
 
 // Require behind env conditional so it gets removed by `envify` on non-elements builds
 const deduceBlinded =
@@ -67,7 +68,7 @@ export default ({
   return layout(
     [
       <div className="tx-page">
-        {txHeader(tx, { t, tipHeight, ...S })}
+        {txHeader(tx, { ...S, block, t, tipHeight })}
         {unblinded && unblinded.error && (
           <div className="transaction-warning text-danger mt-3">
             {t`Warning:`} {unblinded.error.toString()}
@@ -231,8 +232,10 @@ const btnDetailsContent = (isOpen, t) => (
 const txHeader = (
   tx,
   {
+    block,
     tipHeight,
     feeEst,
+    bitcoinPrice,
     t,
     txAnalysis: {
       feerate,
@@ -251,10 +254,12 @@ const txHeader = (
     : confEstimate == -1
       ? t`Unknown`
       : `~${Math.ceil(confEstimate * targetBlockIntervalSeconds / 60)} min`;
-  const confirmationTime =
-    isConfirmed && Number.isFinite(tx.status.block_time)
-      ? formatTime(tx.status.block_time)
-      : "N/A";
+  const blockTime = isConfirmed && Number.isFinite(tx.status.block_time)
+    ? tx.status.block_time
+    : block && block.timestamp;
+  const confirmationTime = Number.isFinite(blockTime)
+    ? formatTime(blockTime)
+    : "N/A";
   const segwitSavings = segwitGainsView(segwitGains, t);
 
   return (
@@ -279,9 +284,11 @@ const txHeader = (
             </button>
             <StatusBadge variant={isConfirmed ? "success" : "warning"}>
               {!isConfirmed ? (
-                <StatusDot />
+                <StatusDot key="transaction-confirmation-dot" />
               ) : null}
-              <span>{confirmationText(tx.status, tipHeight, t)}</span>
+              <span key="transaction-confirmation-label">
+                {confirmationText(tx.status, tipHeight, t)}
+              </span>
             </StatusBadge>
           </div>
           <div className="info-stats-row">
@@ -336,18 +343,31 @@ const txHeader = (
                 </div>
               )}
 
-              <div className="detail-field">
+              <div className="detail-field transaction-fees-field">
                 <p className="detail-field-label">TRANSACTION FEES</p>
-                <div className="detail-field-content">
+                <div className="detail-field-content transaction-fees-content">
                   {feerate != null ? (
                     <div>
                       <div className="overview-fees">
-                        <p className="transaction-fee-value">
-                          {formatSat(tx.fee)}
-                        </p>
-                        <p className="transaction-fee-rate">
-                          {`(${feerate.toFixed(2)} sat/vB)`}
-                        </p>
+                        {isBitcoinOrLiquidMainnet ? (
+                          <p className="transaction-fee-value">
+                            {formatSatWithUsd(tx.fee, { bitcoinPrice, t }, (
+                              <span className="transaction-fee-primary">
+                                <span>{formatSat(tx.fee)}</span>
+                                <span className="transaction-fee-rate">
+                                  {`(${feerate.toFixed(2)} sat/vB)`}
+                                </span>
+                              </span>
+                            ))}
+                          </p>
+                        ) : [
+                          <p className="transaction-fee-value">
+                            {formatSat(tx.fee)}
+                          </p>,
+                          <p className="transaction-fee-rate">
+                            {`(${feerate.toFixed(2)} sat/vB)`}
+                          </p>,
+                        ]}
                       </div>
                       {overpaying > OVERPAYMENT_WARN ? (
                         <p

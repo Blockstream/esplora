@@ -6,6 +6,15 @@
   "foundation/typography.css",
   "foundation/utilities.css",
   "../style.css",
+  "components/search.css",
   "components/status-badge.css",
-  "layout/footer.css"
+  "components/asset-icon.css",
+  "components/amount-with-usd.css",
+  "layout/transactions.css",
+  "layout/tx.css",
+  "layout/addr.css",
+  "layout/mempool.css",
+  "layout/footer.css",
+  "layout/asset.css",
+  "layout/assets.css"
 ]

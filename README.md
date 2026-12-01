@@ -47,6 +47,8 @@ To start a development server with live babel/browserify transpilation, run:
 
 ```bash
 $ git clone https://github.com/Blockstream/esplora && cd esplora
+$ nvm install
+$ nvm use
 $ npm install
 $ export API_URL=http://localhost:3000/ # or https://blockstream.info/api/ if you don't have a local API server
 # (see more config options below)
@@ -54,6 +56,10 @@ $ npm run dev-server
 ```
 
 The server will be available at <http://localhost:5000/>
+
+The Node version is pinned in `.nvmrc` and shared by local development, CI, and
+Docker builds. Run `nvm use` from the project directory before starting either
+server locally. Docker's prerender service selects this version at startup.
 
 To display debugging information for the Rx streams in the web developer console, set `localStorage.debug = '*'` and refresh.
 
@@ -68,6 +74,10 @@ Browser polling uses three shared cadence tiers defined in `client/src/const.js`
 - **Slow (10 minutes):** the Bitcoin market chart, the Liquid high-value-assets
   panel, and a block-list safety poll used to detect same-height reorganizations.
 
+On Bitcoin and Liquid mainnet, the market chart also supplies the USD values
+shown beside BTC amounts, so it polls on every page that shows them. Other
+networks poll it only on the dashboard.
+
 View-scoped polls run only while their view is active and the browser window is
 focused. Their first tick occurs after a full interval because route entry
 already requests the initial data. This avoids sending duplicate requests when
@@ -79,6 +89,14 @@ poll covering same-height reorganizations. Confirmed peg state and peg chain
 transactions also refresh on new blocks rather than on a timer. A newly observed
 tip resets pending block template polling and delays the next request by 15
 seconds so the electrs cache can refresh.
+
+While an unconfirmed transaction page is focused, mempool summary and fee
+estimates refresh on the standard cadence to keep its ETA, mempool depth, and
+fee analysis current, as before. Confirmation status does not add another
+fixed-rate poll: each newly observed tip requests `/tx/:txid/status`. Once the
+transaction is confirmed, those unconfirmed-transaction refreshes stop and the
+containing block metadata is loaded for the block details shown below the
+transaction.
 
 The dashboard requests both `/mempool/recent` and `/mempool` because they serve
 different UI contracts. `/mempool/recent` supplies the recent transaction list;
@@ -93,6 +111,25 @@ and run `$ npm run dist`. The files will be created under `dist/`.
 
 Because Esplora is a single-page app, the HTTP server needs to be configured to serve the `index.html` file in reply to missing pages.
 See [`contrib/nginx.conf.in`](contrib/nginx.conf.in) for example nginx configuration (TL;DR: `try_files $uri /index.html`).
+
+### Content-hashed frontend assets
+
+Production builds create content-hashed copies of the app, stylesheets, lazy-loaded
+scripts and fonts referenced directly by the stylesheets by default. Original
+filenames are retained for rollback and cached HTML. `asset-manifest.json` in the
+output directory (`dist/`, or `DEST`) maps original relative paths to hashed paths.
+Set `HASH_ASSETS=0` to disable hashing and use plain filenames without a manifest.
+
+Both server-side renderers accept `ASSET_MANIFEST` pointing to this file (default:
+`DEST/asset-manifest.json`, or the project's `dist/asset-manifest.json`). Missing
+manifests fall back to plain filenames; `STATIC_ROOT` is applied to either form.
+
+Deployment must upload new hashed files with
+`Cache-Control: public, max-age=31536000, immutable` **before** updating HTML, and
+must not delete old hashed files immediately after deployment (cached HTML and
+open tabs still reference them). If the server falls back to `index.html` for
+unknown paths, hashed-asset misses must return a real 404 instead, so a missing
+file is never cached as HTML.
 
 ## Pre-rendering server (noscript)
 
@@ -183,6 +220,15 @@ docker build -t esplora -f contrib/Dockerfile .
 ```
 
 Alternatively, you may use the pre-built [`blockstream/esplora` image](https://hub.docker.com/r/blockstream/esplora) from Docker Hub. The `latest` tag tracks the `master` branch; release tags (e.g. `esplora_v2.10`) are also published as versioned image tags (e.g. `blockstream/esplora:v2.10`) that can be pinned for reproducible deployments.
+
+The GitHub Actions workflow `.github/workflows/publish-mirror.yml` publishes signed
+images for `linux/amd64` and `linux/arm64` to an additional registry using the shared
+`Blockstream/ci-components` publish workflow. Pushes to `master` use the first 12
+characters of the commit SHA as the image tag; `esplora_v*` releases retain the full
+release tag. These image tags are immutable. Configure repository secrets
+`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, and `GAR_IMAGE` (the image
+path without a tag), and the `production` and `production-build` environments.
+Deployment policies are configured in repository environment settings.
 
 ## How to run the explorer for Bitcoin mainnet
 
