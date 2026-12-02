@@ -5,12 +5,11 @@ variables:
   CI_DISPOSABLE_ENVIRONMENT: "true"
   IMAGE_BASE: blockstream/esplora-base
   IMAGE: blockstream/esplora
-  DOCKERHUB_ESPLORA_URL: "https://hub.docker.com/v2/repositories/blockstream/esplora/tags/"
 
 default:
-  image: docker:27
+  image: docker:27@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce
   services:
-    - name: docker:27-dind
+    - name: docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce
       command: ["dockerd", "--host=tcp://0.0.0.0:2375", "--mtu=1450"]
       alias: "docker"
   tags:

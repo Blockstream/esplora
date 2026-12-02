@@ -1,12 +1,16 @@
-FROM blockstream/esplora-base:latest AS build
+ARG ESPLORA_BASE=blockstream/esplora-base@sha256:766f695f00b53ccb25354b95c065ed6dbab39624d6be434caabbaa91b3fb56b8
+FROM ${ESPLORA_BASE} AS build
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+COPY contrib/debian.sources /etc/apt/sources.list.d/debian.sources
+COPY contrib/debian-inrelease.sha256 /tmp/debian-inrelease.sha256
 
 COPY --from=build /srv/explorer /srv/explorer
 COPY --from=build /srv/wally_wasm /srv/wally_wasm
 COPY --from=build /root/.nvm /root/.nvm
 
-RUN apt-get -yqq update \
+RUN apt-get -yqq -o APT::Update::Error-Mode=any update \
+ && (cd /var/lib/apt/lists && sha256sum --check /tmp/debian-inrelease.sha256) \
  && apt-get -yqq upgrade \
  && apt-get -yqq install nginx libnginx-mod-http-lua tor git curl runit procps socat gpg libatomic1
 
@@ -23,7 +27,7 @@ SHELL ["/bin/bash", "-c"]
 # No-op when the base image already has the .nvmrc version; installs it when the base is stale.
 RUN source /root/.nvm/nvm.sh \
  && nvm install \
- && npm install \
+ && npm ci --include=dev \
  && npm test \
  && (cd prerender-server && npm run dist) \
  && DEST=/srv/explorer/static/bitcoin-mainnet \

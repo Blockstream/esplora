@@ -4,7 +4,7 @@
   "author": "Nadav Ivgi",
   "license": "MIT",
   "scripts": {
-    "postinstall": "../node_modules/.bin/patch-package",
+    "postinstall": "../node_modules/.bin/patch-package --error-on-fail",
     "dist": "../node_modules/.bin/babel -d dist src"
   },
   "dependencies": {
@@ -25,7 +25,7 @@
     "envify": "^4.1.0",
     "fmtbtc": "0.0.3",
     "in-browser-language": "^1.0.3",
-    "instascan": "github:shesek/instascan#packaged-lib",
+    "instascan": "github:shesek/instascan#443fcc7789e3009694608d2ef6cb8f0f612182f6",
     "jquery": "^3.5.1",
     "path-to-regexp": "^6.2.0",
     "qrcode": "^1.4.4",
