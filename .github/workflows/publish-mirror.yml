@@ -44,8 +44,13 @@ jobs:
           [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || exit 1
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   publish:
-    needs: metadata
+    needs: [metadata, test]
     permissions:
       contents: read
       id-token: write

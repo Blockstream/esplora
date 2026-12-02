@@ -22,8 +22,8 @@ fi
 mkdir -p $DEST
 rm -rf $DEST/*
 
-[[ -d node_modules ]] || npm install
-(cd client && [[ -d node_modules ]] || npm install)
+[[ -d node_modules ]] || npm ci --include=dev
+(cd client && [[ -d node_modules ]] || npm ci --include=dev)
 
 # Static assets
 cp -RL www/* $CUSTOM_ASSETS $DEST/

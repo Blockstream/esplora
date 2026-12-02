@@ -12,20 +12,25 @@ RUN sh -c '[ -n "$NO_LIQUID" ] && mkdir -p /wally/dist || ( \
     && git submodule sync --recursive && git submodule update --init --recursive \
     && ./tools/build_wasm.sh --enable-elements)'
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+COPY contrib/debian.sources /etc/apt/sources.list.d/debian.sources
+COPY contrib/debian-inrelease.sha256 /tmp/debian-inrelease.sha256
 SHELL ["/bin/bash", "-c"]
 
 ENV CORE_BUILD_DEPS="autoconf autotools-dev automake libtool pkg-config bsdmainutils build-essential"
 ENV ESPLORA_BUILD_DEPS="clang cmake curl git"
 RUN mkdir -p /srv/explorer \
- && apt-get -yqq update \
+ && apt-get -yqq -o APT::Update::Error-Mode=any update \
+ && (cd /var/lib/apt/lists && sha256sum --check /tmp/debian-inrelease.sha256) \
  && apt-get -yqq upgrade \
  && apt-get -yqq install ${ESPLORA_BUILD_DEPS} tor libatomic1 ${CORE_BUILD_DEPS}
 
 
 COPY .nvmrc /tmp/esplora.nvmrc
 
-RUN git clone --quiet --depth 1 --single-branch --branch v0.40.1 https://github.com/nvm-sh/nvm.git /root/.nvm \
+RUN git init --quiet /root/.nvm \
+ && git -C /root/.nvm fetch --quiet --depth=1 https://github.com/nvm-sh/nvm.git 179d45050be0a71fd57591b0ed8aedf9b177ba10 \
+ && git -C /root/.nvm checkout --quiet --detach 179d45050be0a71fd57591b0ed8aedf9b177ba10 \
  && rm -rf /root/.nvm/.git \
  && source /root/.nvm/nvm.sh \
  && nvm install "$(cat /tmp/esplora.nvmrc)"
@@ -62,7 +67,16 @@ RUN if [ "${TARGETARCH}" = "arm64" ]; then \
  && mv /srv/explorer/liquid/bin/{elements-cli,liquid-cli} \
  && rm elements.tar.gz
 
-RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain 1.75.0
+RUN case "$TARGETARCH" in \
+      amd64) target=x86_64-unknown-linux-gnu; sha=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c ;; \
+      arm64) target=aarch64-unknown-linux-gnu; sha=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH:-<unset>}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.28.2/$target/rustup-init" \
+ && echo "$sha  /tmp/rustup-init" | sha256sum --check \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --default-toolchain 1.75.0 \
+ && rm /tmp/rustup-init
 RUN source /root/.cargo/env \
  && mkdir -p /srv/explorer/electrs{,_liquid} \
  && git clone --no-checkout https://github.com/blockstream/electrs.git \

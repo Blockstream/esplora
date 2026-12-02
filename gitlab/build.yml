@@ -1,239 +1,115 @@
-.build_esplora_base:
+.dockerhub:
   stage: build
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-      changes:
-        paths:
-          - contrib/Dockerfile.base
-          - .nvmrc
-          - gitlab/build.yml
-    # Manual repair path: a web-run pipeline on the default branch rebuilds
-    # both architectures and re-creates the multi-arch manifest.
-    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  environment:
+    name: dockerhub
+    action: prepare
   before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
-    - docker buildx create
-      --driver=docker-container
-      --name=buildkit-builder
-      --use
-      --platform linux/${ARCH}
-  script:
-    - docker pull ${IMAGE_BASE}:latest-${ARCH} || true
-    - docker buildx build
-      --push
-      --platform linux/${ARCH}
-      -f contrib/Dockerfile.base
-      --build-arg BUILDKIT_INLINE_CACHE=1
-      --cache-from ${IMAGE_BASE}:latest-${ARCH}
-      -t ${IMAGE_BASE}:latest-${ARCH} .
-build_esplora_base_amd64:
-  extends:
-    - .build_esplora_base
-  variables:
-    ARCH: amd64
-build_esplora_base_arm64:
-  extends:
-    - .build_esplora_base
-  variables:
-    ARCH: arm64
-  tags:
-    - cloud-arm
-build_and_push_esplora_base:
-  stage: build
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-      changes:
-        paths:
-          - contrib/Dockerfile.base
-          - .nvmrc
-          - gitlab/build.yml
-    # Manual repair path: a web-run pipeline on the default branch rebuilds
-    # both architectures and re-creates the multi-arch manifest.
-    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-  variables:
-    # No source checkout needed; we only tag already-built images.
-    GIT_STRATEGY: none
-  needs:
-    - build_esplora_base_amd64
-    - build_esplora_base_arm64
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
-  script:
-    - docker buildx imagetools create
-      -t ${IMAGE_BASE}:latest
-      ${IMAGE_BASE}:latest-amd64
-      ${IMAGE_BASE}:latest-arm64
+    - echo "$DOCKERHUB_PASSWORD" | docker login -u "$DOCKERHUB_USER" --password-stdin
 
-.build_esplora_test:
-  stage: build
-  only:
-    - branches
-  except:
-    - master
-    - triggers
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
-    - apk add --no-cache curl
-    - docker buildx create
-      --driver=docker-container
-      --name=buildkit-builder
-      --use
-      --platform linux/${ARCH}
+.base_rules:
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+      changes:
+        paths:
+          - contrib/Dockerfile.base
+          - contrib/debian.sources
+          - contrib/debian-inrelease.sha256
+          - .nvmrc
+          - gitlab/build.yml
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "web"'
+
+.image_rules:
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "trigger"'
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^esplora_v/ && $CI_PIPELINE_SOURCE != "trigger"'
+
+.arch_build:
+  extends: .dockerhub
+  parallel:
+    matrix:
+      - ARCH: amd64
+        RUNNER: cloud
+      - ARCH: arm64
+        RUNNER: cloud-arm
+  tags:
+    - $RUNNER
   script:
-    - docker pull "${IMAGE_BASE}:latest-${ARCH}" || true
-    # Keep the test-only base local so parallel architectures cannot replace the shared manifest.
+    - docker buildx create --use --driver docker-container
+      --driver-opt image=moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
+    - docker buildx build
+      --platform "linux/$ARCH"
+      --output "type=image,name=$REPOSITORY,push-by-digest=true,name-canonical=true,push=true"
+      --metadata-file /tmp/esplora-metadata.json
+      --build-arg "FOOT_HTML=<!-- $CI_COMMIT_SHA -->"
+      -f "$DOCKERFILE" .
     - |
-      docker buildx build \
-        --load \
-        --platform "linux/${ARCH}" \
-        -f contrib/Dockerfile.base \
-        --build-arg BUILDKIT_INLINE_CACHE=1 \
-        --cache-from "${IMAGE_BASE}:latest-${ARCH}" \
-        -t "${IMAGE_BASE}:latest" .
-    - docker buildx use default
-    # Now, build the esplora image
-    - docker pull ${IMAGE}:latest-${ARCH} || true
-    - docker compose -f contrib/docker-compose.yml up --build -d
-    # Give it some time to settle
-    - sleep 20
-    # When done, check to see if we get a blockheight
-    - curl --fail --silent --show-error http://localhost/regtest/api/blocks/tip/height
-    - |
-      if curl --fail --silent --show-error --max-time 10 http://localhost/regtest/api/blocks/tip/height | grep -q -x "100"; then
-        echo "Success: Block height is 100."
+      digest=$(sed -n 's/^ *"containerimage.digest": "\(sha256:[a-f0-9]\{64\}\)"[,]\{0,1\}$/\1/p' /tmp/esplora-metadata.json)
+      echo "$digest" | grep -Ex 'sha256:[a-f0-9]{64}'
+      ref="$REPOSITORY@$digest"
+      docker pull "$ref"
+      if [ "$DOCKERFILE" = "contrib/Dockerfile.base" ]; then
+        docker build --load --build-arg "ESPLORA_BASE=$ref" -f contrib/Dockerfile -t esplora:test .
+        ESPLORA_IMAGE=esplora:test sh contrib/test-regtest.sh docker
       else
-        echo "Failure: Block height is not 100 or curl failed."
-        exit 1 # If in a script
+        ESPLORA_IMAGE="$ref" sh contrib/test-regtest.sh docker
       fi
-    - docker compose -f contrib/docker-compose.yml down
-build_esplora_test_amd64:
-  extends:
-    - .build_esplora_test
-  variables:
-    ARCH: amd64
-build_esplora_test_arm64:
-  tags:
-    - cloud-arm
-  extends:
-    - .build_esplora_test
-  variables:
-    ARCH: arm64
+      echo "$ref" > "tested-$ARCH.txt"
+  artifacts:
+    paths:
+      - tested-*.txt
 
-.build_esplora_latest:
-  stage: build
-  only:
-    - master
-  except:
-    - triggers
-  needs:
-    # Wait for a rebuilt multi-arch base when this push changes its inputs or CI flow.
-    - job: build_and_push_esplora_base
-      optional: true
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
-    - apk add --no-cache curl
-    - docker buildx create
-      --driver=docker-container
-      --name=buildkit-builder
-      --use
-      --platform linux/${ARCH}
-  script:
-    - docker pull ${IMAGE}:latest-${ARCH} || true
-    - curl -s "${DOCKERHUB_ESPLORA_URL}" | grep -q "$CI_COMMIT_SHA" || (
-      sed -i "s#esplora-base:latest#esplora-base:${BASE_TAG}#" contrib/Dockerfile
-      && docker buildx build
-      --platform linux/${ARCH}
-      --push
-      -f contrib/Dockerfile
-      --build-arg BUILDKIT_INLINE_CACHE=1
-      --build-arg FOOT_HTML='<!-- '"$CI_COMMIT_SHA"' -->'
-      --cache-from ${IMAGE}:latest-${ARCH}
-      -t ${IMAGE}:latest-${ARCH} .)
-build_esplora_latest_amd64:
-  extends:
-    - .build_esplora_latest
+.promote:
+  extends: .dockerhub
   variables:
-    ARCH: amd64
-build_esplora_latest_arm64:
-  tags:
-    - cloud-arm
-  extends:
-    - .build_esplora_latest
-  variables:
-    ARCH: arm64
-build_and_push_esplora_latest:
-  stage: build
-  only:
-    - master
-  except:
-    - triggers
-  variables:
-    # No source checkout needed; we only tag already-built images.
     GIT_STRATEGY: none
-  needs:
-    - build_esplora_latest_amd64
-    - build_esplora_latest_arm64
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
   script:
-    - docker buildx imagetools create
-      -t ${IMAGE}:latest
-      ${IMAGE}:latest-amd64
-      ${IMAGE}:latest-arm64
+    - |
+      tag=latest
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then tag=${CI_COMMIT_TAG#esplora_}; fi
+      amd64=$(cat tested-amd64.txt)
+      arm64=$(cat tested-arm64.txt)
+      docker buildx imagetools create --prefer-index=false -t "$REPOSITORY:$tag-amd64" "$amd64"
+      docker buildx imagetools create --prefer-index=false -t "$REPOSITORY:$tag-arm64" "$arm64"
+      docker buildx imagetools create -t "$REPOSITORY:$tag" "$amd64" "$arm64"
 
-# Release builds: pushing a git tag like `esplora_v2.10` publishes versioned,
-# pinnable image tags to Docker Hub (`v2.10`, `v2.10-amd64`, `v2.10-arm64`)
-# alongside the `latest` tags that track master.
-.build_esplora_release:
+build_esplora_base:
+  extends: [.arch_build, .base_rules]
+  variables:
+    REPOSITORY: $IMAGE_BASE
+    DOCKERFILE: contrib/Dockerfile.base
+
+build_and_push_esplora_base:
+  extends: [.promote, .base_rules]
+  needs: [build_esplora_base]
+  variables:
+    REPOSITORY: $IMAGE_BASE
+
+build_esplora:
+  extends: [.arch_build, .image_rules]
+  variables:
+    REPOSITORY: $IMAGE
+    DOCKERFILE: contrib/Dockerfile
+
+build_and_push_esplora:
+  extends: [.promote, .image_rules]
+  needs: [build_esplora]
+  variables:
+    REPOSITORY: $IMAGE
+
+build_esplora_test:
   stage: build
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^esplora_v/'
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
-    - docker buildx create
-      --driver=docker-container
-      --name=buildkit-builder
-      --use
-      --platform linux/${ARCH}
-  script:
-    - VERSION="${CI_COMMIT_TAG#esplora_}"
-    - docker pull ${IMAGE}:latest-${ARCH} || true
-    - sed -i "s#esplora-base:latest#esplora-base:${BASE_TAG}#" contrib/Dockerfile
-    - docker buildx build
-      --push
-      --platform linux/${ARCH}
-      -f contrib/Dockerfile
-      --build-arg BUILDKIT_INLINE_CACHE=1
-      --build-arg FOOT_HTML='<!-- '"$CI_COMMIT_SHA"' -->'
-      --cache-from ${IMAGE}:latest-${ARCH}
-      -t ${IMAGE}:${VERSION}-${ARCH} .
-build_esplora_release_amd64:
-  extends:
-    - .build_esplora_release
-  variables:
-    ARCH: amd64
-build_esplora_release_arm64:
-  extends:
-    - .build_esplora_release
-  variables:
-    ARCH: arm64
+    - if: '$CI_PIPELINE_SOURCE == "trigger"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || ($CI_COMMIT_TAG =~ /^esplora_v/ && $CI_COMMIT_REF_PROTECTED != "true")'
+  parallel:
+    matrix:
+      - RUNNER: [cloud, cloud-arm]
   tags:
-    - cloud-arm
-build_and_push_esplora_release:
-  stage: build
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^esplora_v/'
-  variables:
-    # No source checkout needed; we only tag already-built images.
-    GIT_STRATEGY: none
-  needs:
-    - build_esplora_release_amd64
-    - build_esplora_release_arm64
-  before_script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u $DOCKERHUB_USER --password-stdin
+    - $RUNNER
   script:
-    - VERSION="${CI_COMMIT_TAG#esplora_}"
-    - docker buildx imagetools create
-      -t ${IMAGE}:${VERSION}
-      ${IMAGE}:${VERSION}-amd64
-      ${IMAGE}:${VERSION}-arm64
+    - docker build -f contrib/Dockerfile.base -t esplora-base:test .
+    - docker compose -f contrib/docker-compose.yml build --build-arg ESPLORA_BASE=esplora-base:test
+    - sh contrib/test-regtest.sh docker
