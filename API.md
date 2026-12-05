@@ -91,6 +91,19 @@ Returns a JSON object containing the package acceptance result. On success, retu
 
 Get information about an address/scripthash.
 
+For all `/scripthash/:hash` routes, hash the raw scriptPubKey bytes with
+SHA-256 and hex-encode the digest in its original byte order. Electrum RPC
+uses the same digest with the bytes reversed. For example:
+
+```python
+from hashlib import sha256
+
+script = bytes.fromhex("76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac")
+digest = sha256(script).digest()
+print(digest.hex())        # Esplora: 6191c3b590bfcfa0475e877c302da1e323497acf3b42c08d8fa28e364edf018b
+print(digest[::-1].hex())  # Electrum: 8b01df4e368ea28f8dc0423bcf7a4923e3a12d307c875e47a0cfbf90b5c39161
+```
+
 Available fields: `address`/`scripthash`, `chain_stats` and `mempool_stats`.
 
 `{chain,mempool}_stats` each contain an object with `tx_count`, `funded_txo_count`, `funded_txo_sum`, `spent_txo_count` and `spent_txo_sum`.
