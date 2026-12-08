@@ -14,7 +14,7 @@ Key facts:
 
 ## Docs
 
-- [Full documentation as Markdown](https://blockstream.info/docs/llms-full.md): every page, endpoint and method, with cURL/Shell, Python and JavaScript examples for both tiers
+- [Full documentation as Markdown](https://blockstream.info/docs/llms-full.txt): every page, endpoint and method, with cURL/Shell, Python and JavaScript examples for both tiers
 - [Introduction](https://blockstream.info/docs/overview/getting-started#introduction): the interfaces and the Free and Enterprise tiers
 - [Networks & base URLs](https://blockstream.info/docs/overview/getting-started#networks): every REST base URL and Electrum host, plus deprecated Electrum hosts
 - [Quickstart](https://blockstream.info/docs/overview/getting-started#quickstart): first requests on each tier

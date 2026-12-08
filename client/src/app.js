@@ -433,7 +433,8 @@ export default function main(
   , docsTier$ = storage.local.getItem('docsTier').first().map(tier => tier == 'enterprise' ? tier : 'free')
       .concat(click('[data-docs-tier]').map(d => d.docsTier))
       .distinctUntilChanged()
-  , docsCodeLang$ = click('[data-code-tab]').map(d => d.codeTab)
+  , docsCodeTabClick$ = on('[data-code-tab]', 'click').share()
+  , docsCodeLang$ = docsCodeTabClick$.map(e => e.ownerTarget.dataset.codeTab).distinctUntilChanged()
   , docsNavToggle$ = click('[data-docs-nav-toggle]').map(d => d.docsNavToggle).share()
   , docsNavOpen$ = O.merge(
       docsNavToggle$.map(action => action == 'open')
@@ -1246,6 +1247,20 @@ export default function main(
         target && target.scrollIntoView()
         revealActiveDocsNavItem()
       })
+
+    // Keep the clicked code tab stationary when changing language resizes code blocks above it
+    // Measured in requestAnimationFrame so it runs after @cycle/run's microtask DOM patch and before paint
+    let codeTabRaf = null
+    docsCodeTabClick$.subscribe(({ ownerTarget: tab }) => {
+      const top = tab.getBoundingClientRect().top
+      if (codeTabRaf != null && window.cancelAnimationFrame) window.cancelAnimationFrame(codeTabRaf)
+      codeTabRaf = window.requestAnimationFrame(() => {
+        codeTabRaf = null
+        if (!tab.isConnected) return
+        const delta = tab.getBoundingClientRect().top - top
+        if (Math.abs(delta) >= 0.5 && window.scrollBy) window.scrollBy(0, delta)
+      })
+    })
 
     // Display "Copied!" tooltip
     on('[data-clipboard-copy], [data-clipboard-copy-input]', 'click').subscribe(({ ownerTarget: btn }) => {

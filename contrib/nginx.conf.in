@@ -44,7 +44,7 @@ server {
     listen 80;
     keepalive_requests 100000;
     gzip on;
-    gzip_types application/json text/plain text/markdown application/xml application/javascript;
+    gzip_types application/json text/plain application/xml application/javascript;
     gzip_proxied any;
     gzip_vary on;
     root {STATIC_DIR};
@@ -122,12 +122,10 @@ server {
         }
         try_files $uri /index.html;
     }
-    # nginx has no MIME type for .md; serve the docs Markdown for LLMs as text
-    location = /{NGINX_PATH}docs/llms-full.md {
+    # Serve llms-full.txt as UTF-8 so non-ASCII punctuation (e.g. →, …) renders properly
+    location = /{NGINX_PATH}docs/llms-full.txt {
         limit_req zone=lightlimitzone burst=10 nodelay;
-        default_type text/markdown;
         charset utf-8;
-        charset_types text/markdown;
         expires 60m;
         {NGINX_REWRITE}
     }

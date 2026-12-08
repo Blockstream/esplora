@@ -33,8 +33,8 @@ export const CodeBlock = ({ code, html, title, meta, copyLabel = 'Copy code' }) 
       { html
         ? <pre><code props={{ innerHTML: html }}></code></pre>
         : <pre><code>{highlightStrings(code)}</code></pre> }
-      <button className="table-copy-button code-button-btn code-block-copy" type="button" data-clipboardCopy={html ? htmlText(html) : code} aria-label={copyLabel}>
+      { process.browser ? <button className="table-copy-button code-button-btn code-block-copy" type="button" data-clipboardCopy={html ? htmlText(html) : code} aria-label={copyLabel}>
         <CopyIcon />
-      </button>
+      </button> : '' }
     </div>
   </div>

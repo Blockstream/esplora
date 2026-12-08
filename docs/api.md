@@ -18,7 +18,7 @@ The Blockstream Explorer API provides indexed Bitcoin and Liquid blockchain data
 
 - `REST` **[REST (Esplora HTTP API)](#proto-rest)**: JSON over HTTPS: transactions, addresses, UTXOs, blocks, mempool, fees and Liquid assets.
 - `RPC` **[Electrum RPC](#proto-electrum)**: JSON-RPC over TLS with batching and push subscriptions for headers and script hashes.
-- `QuickSync` **[QuickSync (Waterfalls)](#proto-quicksync)**: Wallet history from a descriptor in one request, instead of one request per address.
+- `QuickSync` **[QuickSync (Waterfalls)](#proto-quicksync)**: Scan wallet history by descriptor. Scripts with more than 100 confirmed entries continue on [later pages](#wf-v2).
 
 ##### The Explorer API is available in two tiers: Free and Enterprise
 
@@ -231,7 +231,7 @@ Electrum checks the token when the connection opens. Get a fresh token just befo
 
 ##### 3 · End-to-end examples {#auth-e2e}
 
-Each example requests a token with your credentials (set `BS_CLIENT_ID` and `BS_CLIENT_SECRET`) and uses it for one call. REST fetches the current block height, Electrum gets an address's balance, and QuickSync scans a whole wallet from its descriptor in a single request, which would otherwise take one request per address.
+Each example requests a token with your credentials (set `BS_CLIENT_ID` and `BS_CLIENT_SECRET`) and uses it for one call. REST fetches the current block height, Electrum gets an address's balance, and QuickSync fetches the first page of wallet history for a descriptor. If a script has more than 100 confirmed entries, follow the addresses in `has_more` to [retrieve the remaining pages](#wf-v2).
 
 ###### REST · `GET /blocks/tip/height`
 
@@ -334,7 +334,7 @@ Balances are in satoshis. The example prints only `result`.
 
 ###### QuickSync · `GET /api/waterfalls/v2/waterfalls?descriptor=…`
 
-Requests an access token, then scans a whole Bitcoin mainnet wallet in one request: every receive and change address the descriptor derives. It prints how many transactions each part of the wallet has, which addresses are used, and the tip. [Endpoint reference →](#wf-v2)
+Requests an access token, then fetches the first page of history for a Bitcoin mainnet wallet's receive and change addresses. It prints transaction counts and used indexes from that page, the tip, and any addresses in `has_more` that need another page. [Endpoint reference →](#wf-v2)
 Code Example:
 ```python
 # pip install requests
@@ -365,7 +365,7 @@ def get_token() -> str:
 DESCRIPTOR = "wpkh(xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"
 
 # One request scans every address the descriptor derives (receive and change); history is capped at
-# 100 entries per script, and scripts listed in has_more continue on later pages
+# 100 confirmed entries per script, and scripts listed in has_more continue on later pages
 res = requests.get("https://enterprise.blockstream.info/api/waterfalls/v2/waterfalls", params={"descriptor": DESCRIPTOR},
                    headers={"Authorization": f"Bearer {get_token()}"}, timeout=60)
 if not res.ok:
@@ -4428,7 +4428,7 @@ Example response (200, application/json):
 |---|---|
 | `txid` | Transaction id |
 | `version, locktime` | Consensus fields |
-| `size, weight` | Bytes and weight units (vsize = weight / 4) |
+| `size, weight` | Bytes and weight units (`vsize = ceil(weight / 4)`) |
 | `fee` | Fee in satoshis (computed from prevouts) |
 | `vin[]` | `txid`, `vout`, `is_coinbase`, `scriptsig`, `scriptsig_asm`, `inner_redeemscript_asm`, `inner_witnessscript_asm`, `sequence`, `witness[]`, `prevout` (same shape as vout) |
 | `vout[]` | `scriptpubkey`, `scriptpubkey_asm`, `scriptpubkey_type` (p2pkh, p2sh, v0_p2wpkh, v0_p2wsh, v1_p2tr, op_return, p2pk, empty, fee (Liquid), unknown), `scriptpubkey_address`, `value` |
@@ -7681,8 +7681,8 @@ Fields: `txs_seen`, `has_more`, `page`, `tip`
 
 | Param | In | Type | Description |
 |---|---|---|---|
-| `descriptor` | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Mutually exclusive with `addresses`. |
-| `addresses` (optional) | query | string | Comma-separated addresses (non-confidential). Mutually exclusive with `descriptor`. |
+| `descriptor` (one required) | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Supply exactly one of `descriptor` and `addresses`. |
+| `addresses` (one required) | query | string | Comma-separated addresses (non-confidential). Supply exactly one of `descriptor` and `addresses`. |
 | `page` (optional) | query | integer | Descriptor: which derivation window to scan (page 0 scans from index 0 until the gap limit). Single address: next page of confirmed history. Default 0. |
 | `to_index` (optional) | query | integer | Highest derivation index to include for descriptors. |
 | `utxo_only` (optional) | query | boolean | Return only unspent outputs. |
@@ -7842,8 +7842,8 @@ Fields: `txs_seen`, `has_more`, `page`, `tip_meta`
 
 | Param | In | Type | Description |
 |---|---|---|---|
-| `descriptor` | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Mutually exclusive with `addresses`. |
-| `addresses` (optional) | query | string | Comma-separated addresses (non-confidential). Mutually exclusive with `descriptor`. |
+| `descriptor` (one required) | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Supply exactly one of `descriptor` and `addresses`. |
+| `addresses` (one required) | query | string | Comma-separated addresses (non-confidential). Supply exactly one of `descriptor` and `addresses`. |
 | `page` (optional) | query | integer | As in v2. |
 | `to_index` (optional) | query | integer | As in v2. |
 | `utxo_only` (optional) | query | boolean | As in v2. |
@@ -7965,8 +7965,8 @@ The v2 response encoded as [CBOR](https://cbor.io) (`application/cbor`), typical
 
 | Param | In | Type | Description |
 |---|---|---|---|
-| `descriptor` | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Mutually exclusive with `addresses`. |
-| `addresses` (optional) | query | string | Comma-separated addresses (non-confidential). Mutually exclusive with `descriptor`. |
+| `descriptor` (one required) | query | string | Output descriptor (URL-encoded), e.g. `wpkh(xpub…/<0;1>/*)`. Plain or age-encrypted with the server key. Supply exactly one of `descriptor` and `addresses`. |
+| `addresses` (one required) | query | string | Comma-separated addresses (non-confidential). Supply exactly one of `descriptor` and `addresses`. |
 
 Example (cURL, Enterprise):
 ```bash
@@ -8694,7 +8694,7 @@ client = WaterfallsClient.from_builder(WaterfallsClientBuilder(
 # Your CT descriptor, e.g. "ct(slip77(...),elwpkh([fingerprint/84'/1776'/0']xpub.../<0;1>/*))"
 wollet = Wollet(Network.mainnet(), WolletDescriptor(os.environ["LIQUID_DESCRIPTOR"]), datadir=None)
 
-# One QuickSync scan returns the whole wallet history; apply it locally (blinding keys never leave the client).
+# full_scan() fetches the whole wallet history, following has_more pages; apply it locally (blinding keys never leave the client).
 update = client.full_scan(wollet)
 if update is not None:
     wollet.apply_update(update)

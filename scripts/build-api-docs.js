@@ -182,6 +182,7 @@ function parseDocs(markdown) {
         return {
           name,
           optional: /\(optional\)/.test(cells[0].text),
+          ...(/\(one required\)/.test(cells[0].text) ? { oneRequired: true } : {}),
           in: hasIn ? cells[1].text : null,
           type: cells[hasIn ? 2 : 1].text,
           descMsg
@@ -390,7 +391,7 @@ function buildApiDocs(sourcePath, i18nDir) {
 }
 
 // The Markdown published for LLMs drops build annotations and links cross-references
-// to the docs pages, relative to /docs/llms-full.md.
+// to the docs pages, relative to /docs/llms-full.txt.
 const publishedMarkdown = (markdown, anchors) => markdown
   .replace(/ \{#[a-z0-9-]+\}$/gm, '')
   .replace(/^<!-- (keywords: .*|try-networks: .*|tiles|tabs) -->\n\n?/gm, '')
@@ -398,7 +399,7 @@ const publishedMarkdown = (markdown, anchors) => markdown
 
 // The llms.txt files are hand-written; fail if one of their docs links stops resolving.
 const checkLlmsLinks = (text, structure) => {
-  const paths = new Set(structure.groups.flatMap(g => g.sections.map(s => s.path)).concat('llms.txt', 'llms-full.md'))
+  const paths = new Set(structure.groups.flatMap(g => g.sections.map(s => s.path)).concat('llms.txt', 'llms-full.txt'))
       , links = [ ...text.matchAll(/https:\/\/blockstream\.info\/docs\/([^)#\s]+)(?:#([a-z0-9-]+))?/g) ]
   links.forEach(([ url, path, id ]) => {
     if (!paths.has(path) || (id && structure.anchors[id] != `${path}#${id}`)) throw new Error(`llms.txt: broken docs link ${url}`)
@@ -425,7 +426,7 @@ if (require.main === module) {
   checkLlmsLinks(fs.readFileSync(path.join(__dirname, '../www/llms.txt'), 'utf8'), structure)
   fs.mkdirSync(path.join(destination, 'docs'), { recursive: true })
   fs.writeFileSync(path.join(destination, 'docs/llms.txt'), llmsFiles.llms)
-  fs.writeFileSync(path.join(destination, 'docs/llms-full.md'), llmsFiles.full)
+  fs.writeFileSync(path.join(destination, 'docs/llms-full.txt'), llmsFiles.full)
   fs.writeFileSync(path.join(destination, 'api-docs.json'), JSON.stringify(structure))
   Object.entries(messages).forEach(([ locale, catalog ]) =>
     fs.writeFileSync(path.join(destination, `api-docs.${locale}.json`), JSON.stringify(catalog)))

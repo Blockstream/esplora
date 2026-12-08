@@ -12,7 +12,7 @@ Key facts:
 ## API documentation
 
 - [API llms.txt](https://blockstream.info/docs/llms.txt): API summary with links to each topic
-- [Full API documentation as Markdown](https://blockstream.info/docs/llms-full.md): every endpoint and method, with examples for both tiers
+- [Full API documentation as Markdown](https://blockstream.info/docs/llms-full.txt): every endpoint and method, with examples for both tiers
 - [API documentation](https://blockstream.info/docs/overview/getting-started): the same reference as web pages
 
 ## Optional
