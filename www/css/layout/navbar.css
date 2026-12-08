@@ -2,6 +2,7 @@
   display: block;
   width: 186px;
   height: auto;
+  aspect-ratio: auto 186 / 39;
 }
 
 .sub-nav .active,

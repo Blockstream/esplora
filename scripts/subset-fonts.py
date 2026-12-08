@@ -2,9 +2,8 @@
 """Split Inter into per-script WOFF2 subsets and write their @font-face rules.
 
 Browsers only download the subsets whose unicode-range matches text on the
-page, so most visits fetch the Latin file alone. Every glyph, weight and
-OpenType feature of the source font is kept in exactly one subset; to use a
-new weight or feature, update the CSS, not this script.
+page, so most visits fetch the Latin file alone. Each source code point is
+assigned to one CSS range. The subsets retain the variable weight axis.
 
 Requires fonttools and brotli (pip install fonttools brotli). The generated
 files are committed, so builds do not need Python. Re-run after replacing the
@@ -76,7 +75,8 @@ def main():
         filename = f"inter-{name}.woff2"
         options = subset.Options(layout_features=["*"], name_IDs=["*"],
                                  name_languages=["*"], notdef_outline=True)
-        subset_font = TTFont(source)
+        # Keep the source timestamp so regenerating a subset preserves its cache hash.
+        subset_font = TTFont(source, recalcTimestamp=False)
         subsetter = subset.Subsetter(options)
         subsetter.populate(unicodes=codepoints)
         subsetter.subset(subset_font)
