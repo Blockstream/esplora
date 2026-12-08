@@ -1,5 +1,6 @@
 [
   "foundation/fonts.css",
+  "foundation/fonts-inter.css",
   "legacy/pre-tokens.css",
   "foundation/tokens.css",
   "foundation/base.css",
@@ -13,6 +14,8 @@
   "components/code-block.css",
   "components/method-badge.css",
   "components/params-table.css",
+  "components/pending-block-details-card.css",
+  "layout/navbar.css",
   "layout/transactions.css",
   "layout/tx.css",
   "layout/addr.css",
