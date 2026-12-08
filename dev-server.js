@@ -71,9 +71,9 @@ router.get(/^\/api-docs(?:\.([a-z-]+))?\.json$/, (req, res) => {
   body ? res.json(body) : res.sendStatus(404)
 })
 
-router.get(/^\/docs\/(llms\.txt|llms-full\.md)$/, (req, res) => {
+router.get(/^\/docs\/(llms\.txt|llms-full\.txt)$/, (req, res) => {
   const files = buildLlmsFiles(rpath('docs/api.md'), buildApiDocs(rpath('docs/api.md')).structure)
-  res.type(req.params[0] == 'llms.txt' ? 'text/plain' : 'text/markdown')
+  res.type('text/plain')
     .send(req.params[0] == 'llms.txt' ? files.llms : files.full)
 })
 

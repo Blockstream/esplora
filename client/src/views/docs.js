@@ -45,7 +45,16 @@ const tierMeta = (t, items, tier, shownTier) =>
 
 // Pages documented for one tier only (e.g. QuickSync) keep showing that tier.
 // Library examples aren't tied to a tier and show every language.
-const Examples = ({ t, items, tier, codeLang, untiered, children }) => {
+const Examples = ({ t, items, tier, codeLang, untiered, children = [] }) => {
+  if (!process.browser) return <div className="code-tabs">
+    <div className="code-tabs-body">
+      { items.map(item => CodeBlock({
+        code: item.code, html: item.html, title: item.lang,
+        meta: untiered ? null : `${item.network} · ${tierLabel(t, item.tier)}`,
+      })) }
+      { children }
+    </div>
+  </div>
   const shownTier = untiered ? null : items.some(item => item.tier == tier) ? tier : items[0].tier
       , shown = untiered ? items : items.filter(item => item.tier == shownTier)
   return CodeTabs({
@@ -105,7 +114,7 @@ const tryParamNames = page => (page.tryPath.match(/:[a-z_]+/g) || []).map(name =
 
 const tryParamDefaults = page => page.tryParams[process.env.MENU_ACTIVE] || {}
 
-const offersTryCode = page => page.tryPath
+const offersTryCode = page => process.browser && page.tryPath
   && (!page.tryChain || page.tryChain == (process.env.IS_ELEMENTS ? 'elements' : 'bitcoin'))
   && (!page.tryNetworks || page.tryNetworks.includes(process.env.MENU_ACTIVE))
 
@@ -149,9 +158,9 @@ const PageHeading = ({ t, page, messages }) =>
       <code className="docs-endpoint-path">
         { page.path.split(/(:[a-z_]+)/).map(part => part.startsWith(':') ? <span className="docs-endpoint-param">{part}</span> : part) }
       </code>
-      <button className="table-copy-button code-button-btn" type="button" data-clipboardCopy={page.path} aria-label={t`Copy path`}>
+      { process.browser ? <button className="table-copy-button code-button-btn" type="button" data-clipboardCopy={page.path} aria-label={t`Copy path`}>
         <CopyIcon />
-      </button>
+      </button> : '' }
       { page.badgeMsg ? <span className="docs-endpoint-badge" props={{ innerHTML: messages[page.badgeMsg] }}></span> : '' }
     </div>
   : page.rpc ? <div className="docs-endpoint-heading">
@@ -271,6 +280,29 @@ const Sidebar = ({ t, docs, messages, tier, filter, hits, activeHit, activeId, c
       , highlighted = hits && activeHit
       , currentPath = current && current.section.path
       , expanded = !!navOpen
+  const nav = <nav className="docs-nav">
+    { hits && !hits.length ? <p className="docs-nav-empty">{t`No matches`}</p> : '' }
+    { docs.groups.map(group => {
+      const sections = group.sections
+        .map(section => ({ section, pages: section.pages.filter(page => !visible || visible.has(page.id)) }))
+        .filter(({ pages }) => pages.length)
+      return sections.length ? <div className="docs-nav-group">
+        <a className="docs-nav-group-title" href={`docs/${group.sections[0].path}`}>
+          {messages[group.titleMsg]}
+          { group.enterpriseOnly ? <span className="docs-nav-group-badge">{t`Enterprise only`}</span> : '' }
+        </a>
+        { sections.map(({ section, pages }) =>
+          <details className="docs-nav-section" attrs={section.path == currentPath || hits ? { open: true } : {}}>
+            <summary className={section.path == currentPath ? 'active' : ''}>{messages[section.titleMsg]}</summary>
+            { pages.map(page =>
+              <a href={`docs/${section.path}#${page.id}`} className={`docs-nav-link${page.id == activeId ? ' active' : ''}${page.id == highlighted ? ' highlighted' : ''}`}>
+                {docsPageTitle(page, messages)}
+              </a>) }
+          </details>) }
+      </div> : ''
+    }) }
+  </nav>
+  if (!process.browser) return <aside className="docs-sidebar docs-sidebar-static">{nav}</aside>
   return <aside className={`docs-sidebar${expanded ? ' nav-open' : ''}`}>
     { SectionBar({ t, messages, current, activeId, expanded }) }
     <div className="docs-sidebar-panel">
@@ -290,28 +322,7 @@ const Sidebar = ({ t, docs, messages, tier, filter, hits, activeHit, activeId, c
           attrs={{ 'aria-label': t`Filter documentation`, autocomplete: 'off', spellcheck: 'false' }} />
         <kbd>⌘K</kbd>
       </label>
-      <nav className="docs-nav">
-        { hits && !hits.length ? <p className="docs-nav-empty">{t`No matches`}</p> : '' }
-        { docs.groups.map(group => {
-          const sections = group.sections
-            .map(section => ({ section, pages: section.pages.filter(page => !visible || visible.has(page.id)) }))
-            .filter(({ pages }) => pages.length)
-          return sections.length ? <div className="docs-nav-group">
-            <a className="docs-nav-group-title" href={`docs/${group.sections[0].path}`}>
-              {messages[group.titleMsg]}
-              { group.enterpriseOnly ? <span className="docs-nav-group-badge">{t`Enterprise only`}</span> : '' }
-            </a>
-            { sections.map(({ section, pages }) =>
-              <details className="docs-nav-section" attrs={section.path == currentPath || hits ? { open: true } : {}}>
-                <summary className={section.path == currentPath ? 'active' : ''}>{messages[section.titleMsg]}</summary>
-                { pages.map(page =>
-                  <a href={`docs/${section.path}#${page.id}`} className={`docs-nav-link${page.id == activeId ? ' active' : ''}${page.id == highlighted ? ' highlighted' : ''}`}>
-                    {docsPageTitle(page, messages)}
-                  </a>) }
-              </details>) }
-          </div> : ''
-        }) }
-      </nav>
+      { nav }
     </div>
   </aside>
 }

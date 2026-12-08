@@ -809,6 +809,11 @@ a.docs-pager-next:focus-visible {
     overflow: visible;
   }
 
+  .docs-sidebar-static {
+    position: static;
+    padding: 12px;
+  }
+
   .docs-page {
     scroll-margin-top: 72px;
   }

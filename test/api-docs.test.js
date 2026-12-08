@@ -12,9 +12,20 @@ const { Observable: O } = require("../client/src/rxjs");
 const { buildApiDocs, buildLlmsFiles, checkLlmsLinks } = require("../scripts/build-api-docs");
 const { buildDocsSearchIndex, docsPages, searchDocs } = require("../client/src/lib/api-docs-search");
 const docsView = require("../client/src/views/docs").default;
+const { renderStatus } = require("../client/src/run-server");
 const makeRouteDriver = require("../client/src/driver/route");
 const main = require("../client/src/app").default;
 const t = require("../client/src/l10n").default.en;
+
+const renderBrowserDocs = state => {
+  const saved = process.browser;
+  process.browser = true;
+  try {
+    return render(docsView(state));
+  } finally {
+    if (saved === undefined) delete process.browser; else process.browser = saved;
+  }
+};
 
 const source = `# Reference
 
@@ -206,10 +217,10 @@ Searches addresses.
     const saved = { MENU_ACTIVE: process.env.MENU_ACTIVE, IS_ELEMENTS: process.env.IS_ELEMENTS };
     Object.assign(process.env, env);
     try {
-      return render(docsView({
+      return renderBrowserDocs({
         t, docs: structure, docsMessages: messages.en, docsTier: tier, docsFilter: "", docsHits: null, docsTry: {},
         docsSectionPath: "rest-api/transactions", page: { pathname: "/docs/rest-api/transactions", query: {} }
-      }));
+      });
     } finally {
       Object.entries(saved).forEach(([ key, value ]) => value == null ? delete process.env[key] : process.env[key] = value);
     }
@@ -248,11 +259,11 @@ test("ranks title and path matches ahead of keyword matches", () => {
 
 test("renders the selected tier, the current section only, and filters the sidebar", () => {
   const { structure, messages } = withSource(source, {}, buildApiDocs);
-  const html = render(docsView({
+  const html = renderBrowserDocs({
     t, docs: structure, docsMessages: messages.en, docsTier: "enterprise", docsFilter: "pricing",
     docsHits: ["introduction"], docsActiveHit: "introduction", docsActiveId: "rest-tx", docsTry: {}, docsSectionPath: "rest-api/transactions",
     page: { pathname: "/docs", query: {} }
-  }));
+  });
 
   assert.match(html, /enterprise\.blockstream\.info\/api\/tx\/abc123/);
   assert.doesNotMatch(html, /discount_vsize/);
@@ -264,6 +275,25 @@ test("renders the selected tier, the current section only, and filters the sideb
   assert.match(html, /<h1 class="docs-section-title font-h3">Transactions<\/h1>/);
   assert.doesNotMatch(html, /Use a token/);
   assert.match(html, /class="docs-pager-prev" href="docs\/overview\/getting-started"/);
+});
+
+test("prerenders every example with its language and tier, followed by each response once", () => {
+  const { structure, messages } = withSource(source, {}, buildApiDocs);
+  const view = sectionPath => render(docsView({
+    t, docs: structure, docsMessages: messages.en, docsSectionPath: sectionPath,
+    page: { pathname: "/docs/" + sectionPath, query: {} }
+  }));
+  const html = view("rest-api/transactions");
+  assert.match(html, /class="docs-sidebar docs-sidebar-static"><nav class="docs-nav">/);
+  assert.doesNotMatch(html, /class="(?:docs-try|docs-filter|docs-tier-toggle|docs-nav-toggle|code-tabs-list)"|data-clipboardCopy=/);
+  assert.match(html, /Bitcoin · Free/);
+  assert.match(html, /Bitcoin · Enterprise/);
+  assert.equal((html.match(/class="code-block-title">cURL</g) || []).length, 2);
+  assert.equal((html.match(/class="code-block-title">Response</g) || []).length, 1);
+
+  const libraries = view("libraries-references/libraries");
+  assert.match(libraries, /class="code-block-title">Rust</);
+  assert.match(libraries, /class="code-block-title">Python</);
 });
 
 test("compiles the checked-in API docs", () => {
@@ -282,20 +312,15 @@ test("lists enterprise-only sections on the Free tier but replaces their content
     docsSectionPath: "quicksync-waterfalls/wallet-scan", page: { pathname: "/docs/quicksync-waterfalls/wallet-scan", query: {} }
   };
   const noscript = render(docsView({ ...state, docsTier: "free" }));
-  process.browser = true;
-  try {
-    const free = render(docsView({ ...state, docsTier: "free" }));
-    const enterprise = render(docsView({ ...state, docsTier: "enterprise" }));
+  const free = renderBrowserDocs({ ...state, docsTier: "free" });
+  const enterprise = renderBrowserDocs({ ...state, docsTier: "enterprise" });
 
-    assert.match(free, /available on the Enterprise tier/);
-    assert.match(free, /docs-nav-group-title[^>]*>QuickSync \(Waterfalls\)<span class="docs-nav-group-badge">Enterprise only<\/span>/);
-    assert.doesNotMatch(free, /docs-nav-group-title[^>]*>REST API<span/);
-    assert.doesNotMatch(free, /Returns wallet history/);
-    assert.match(enterprise, /Returns wallet history/);
-    assert.match(enterprise, /docs-nav-group-title[^>]*>QuickSync/);
-  } finally {
-    delete process.browser;
-  }
+  assert.match(free, /available on the Enterprise tier/);
+  assert.match(free, /docs-nav-group-title[^>]*>QuickSync \(Waterfalls\)<span class="docs-nav-group-badge">Enterprise only<\/span>/);
+  assert.doesNotMatch(free, /docs-nav-group-title[^>]*>REST API<span/);
+  assert.doesNotMatch(free, /Returns wallet history/);
+  assert.match(enterprise, /Returns wallet history/);
+  assert.match(enterprise, /docs-nav-group-title[^>]*>QuickSync/);
   // The pre-rendered noscript page can't switch tiers, so it shows Enterprise-only sections
   assert.match(noscript, /Returns wallet history/);
   assert.match(noscript, /docs-nav-group-title[^>]*>QuickSync/);
@@ -383,7 +408,7 @@ test("rejects llms.txt links that don't resolve to a docs page", () => {
 
   assert.throws(build("[x](https://blockstream.info/docs/rest-api/nope)"), /broken docs link/);
   assert.throws(build("[x](https://blockstream.info/docs/rest-api/transactions#introduction)"), /broken docs link/);
-  assert.doesNotThrow(build("[x](https://blockstream.info/docs/llms-full.md)"));
+  assert.doesNotThrow(build("[x](https://blockstream.info/docs/llms-full.txt)"));
 });
 
 test("checked-in llms.txt links resolve", () => {
@@ -395,16 +420,16 @@ test("checked-in llms.txt links resolve", () => {
 
 test("closes the compact sidebar drawer when docsNavOpen is false even with active filter hits", () => {
   const { structure, messages } = withSource(source, {}, buildApiDocs);
-  const closed = render(docsView({
+  const closed = renderBrowserDocs({
     t, docs: structure, docsMessages: messages.en, docsTier: "free", docsFilter: "tx",
     docsHits: ["rest-tx"], docsActiveHit: "rest-tx", docsNavOpen: false, docsTry: {},
     docsSectionPath: "rest-api/transactions", page: { pathname: "/docs/rest-api/transactions", query: {} }
-  }));
-  const open = render(docsView({
+  });
+  const open = renderBrowserDocs({
     t, docs: structure, docsMessages: messages.en, docsTier: "free", docsFilter: "tx",
     docsHits: ["rest-tx"], docsActiveHit: "rest-tx", docsNavOpen: true, docsTry: {},
     docsSectionPath: "rest-api/transactions", page: { pathname: "/docs/rest-api/transactions", query: {} }
-  }));
+  });
 
   assert.doesNotMatch(closed, /class="docs-sidebar nav-open"/);
   assert.match(open, /class="docs-sidebar nav-open"/);
@@ -447,16 +472,32 @@ const withBrowserDocsApp = (fn) => {
       : null,
     querySelectorAll: () => [],
   };
+  const scrollBys = [];
+  const frames = new Map();
+  let nextFrameId = 1;
   global.window = {
     location: { origin: "https://blockstream.info" },
     scrollTo: noop,
+    scrollBy: (x, y) => scrollBys.push([x, y]),
+    requestAnimationFrame: (cb) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => frames.delete(id),
     addEventListener: (ev, cb) => listeners.push([ev, cb]),
     removeEventListener: noop,
+  };
+  const flushFrames = () => {
+    const pending = [ ...frames.values() ];
+    frames.clear();
+    pending.forEach(cb => cb());
   };
 
   const page$ = new Subject();
   const langInput$ = new Subject();
   const trySubmit$ = new Subject();
+  const codeTabClick$ = new Subject();
   const responses = {
     "api-docs": new Subject(),
     "api-docs-messages": new Subject(),
@@ -472,6 +513,7 @@ const withBrowserDocsApp = (fn) => {
         elements: () => O.empty(),
         events: (ev) => sel == "select[name=lang]" && ev == "input" ? langInput$
           : sel == "form[data-docs-try]" && ev == "submit" ? trySubmit$
+          : sel == "[data-code-tab]" && ev == "click" ? codeTabClick$
           : O.empty(),
       }),
     },
@@ -504,8 +546,14 @@ const withBrowserDocsApp = (fn) => {
   };
   const visit = (pathname, hash = "") => page$.next({ pathname, hash, search: "", key: `${pathname}${hash}-${Math.random()}` });
 
+  const cleanup = () => {
+    subs.forEach(s => s.unsubscribe());
+    if (saved.browser === undefined) delete process.browser; else process.browser = saved.browser;
+    if (saved.document === undefined) delete global.document; else global.document = saved.document;
+    if (saved.window === undefined) delete global.window; else global.window = saved.window;
+  };
   try {
-    return fn({
+    const result = fn({
       visit,
       setLang: (value) => langInput$.next({ target: { value } }),
       submitTry: (pageId, tryPath, values = {}) => trySubmit$.next({
@@ -514,17 +562,22 @@ const withBrowserDocsApp = (fn) => {
           elements: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { value: v }])),
         },
       }),
+      clickCodeTab: (tab) => codeTabClick$.next({ ownerTarget: tab }),
+      flushFrames,
+      sinks,
       emitResponse,
       emitError,
       requests,
       navigations,
+      scrollBys,
       getState: () => state,
     });
-  } finally {
-    subs.forEach(s => s.unsubscribe());
-    if (saved.browser === undefined) delete process.browser; else process.browser = saved.browser;
-    if (saved.document === undefined) delete global.document; else global.document = saved.document;
-    if (saved.window === undefined) delete global.window; else global.window = saved.window;
+    if (result && typeof result.then == "function") return result.finally(cleanup);
+    cleanup();
+    return result;
+  } catch (err) {
+    cleanup();
+    throw err;
   }
 };
 
@@ -644,5 +697,94 @@ test("formats plain-text and JSON Try Code responses accurately", () => {
     const req3 = requests.filter(r => r.category == "docs-try")[2];
     emitResponse("docs-try", req3, { status: 200, type: "application/json", body: {}, text: "{}" });
     assert.equal(getState().docsTry["rest-empty"].body, "{}");
+  });
+});
+
+test("parses and renders mutually exclusive (one required) parameters", () => {
+  const markdown = source.replace(
+    "Returns wallet history.",
+    `Returns wallet history.
+
+| Param | In | Type | Description |
+|---|---|---|---|
+| \`descriptor\` (one required) | query | string | Output descriptor. |
+| \`addresses\` (one required) | query | string | Comma-separated addresses. |
+| \`page\` (optional) | query | integer | Page number. |`
+  );
+  const { structure, messages } = withSource(markdown, {}, buildApiDocs);
+  const page = docsPages(structure).find(({ page }) => page.id == "wf-v2").page;
+  const params = page.blocks.find(b => b.type == "params").rows;
+
+  assert.equal(params[0].oneRequired, true);
+  assert.equal(params[0].optional, false);
+  assert.equal(params[1].oneRequired, true);
+  assert.equal(params[2].oneRequired, undefined);
+  assert.equal(params[2].optional, true);
+
+  const html = renderBrowserDocs({
+    t, docs: structure, docsMessages: messages.en, docsTier: "enterprise", docsFilter: "", docsHits: null, docsTry: {},
+    docsSectionPath: "quicksync-waterfalls/wallet-scan", page: { pathname: "/docs/quicksync-waterfalls/wallet-scan", query: {} }
+  });
+  assert.equal((html.match(/class="params-table-required">One required</g) || []).length, 2);
+  assert.match(html, /class="params-table-optional">Optional</);
+});
+
+test("returns HTTP 404 from prerender status when a docs section does not exist", () => {
+  const { structure } = withSource(source, {}, buildApiDocs);
+  assert.equal(renderStatus({ view: "docs", docs: structure, docsSectionPath: null }), 200);
+  assert.equal(renderStatus({ view: "docs", docs: structure, docsSectionPath: "rest-api/transactions" }), 200);
+  assert.equal(renderStatus({ view: "docs", docs: structure, docsSectionPath: "rest-api/nonexistent" }), 404);
+  assert.equal(renderStatus({ view: "notFound" }), 404);
+  assert.equal(renderStatus({ view: "error", error: { status: 502 } }), 502);
+});
+
+test("keeps the clicked code tab stationary when changing language shifts layout above it", async () => {
+  await withBrowserDocsApp(async ({ visit, clickCodeTab, flushFrames, sinks, scrollBys, getState }) => {
+    visit("/docs/rest-api/transactions");
+
+    // Simulate @cycle/run's microtask DOM patch: the layout shift happens after click-time microtasks
+    let top = 420;
+    const domSub = sinks.DOM.subscribe(() => {
+      if (getState().docsCodeLang == "Python") Promise.resolve().then(() => { top = 280; });
+    });
+    try {
+      const tab = {
+        isConnected: true,
+        dataset: { codeTab: "Python" },
+        getBoundingClientRect: () => ({ top }),
+      };
+      clickCodeTab(tab);
+      assert.equal(getState().docsCodeLang, "Python");
+      await Promise.resolve();
+      assert.equal(top, 280);
+      assert.deepEqual(scrollBys, []);
+
+      flushFrames();
+      assert.deepEqual(scrollBys, [[0, -140]]);
+
+      // Sub-pixel / zero shift does not call scrollBy
+      const tab2 = {
+        isConnected: true,
+        dataset: { codeTab: "JavaScript" },
+        getBoundingClientRect: () => ({ top: 420 }),
+      };
+      clickCodeTab(tab2);
+      await Promise.resolve();
+      flushFrames();
+      assert.deepEqual(scrollBys, [[0, -140]]);
+
+      // Disconnected tab is ignored safely
+      const tab3 = {
+        isConnected: false,
+        dataset: { codeTab: "cURL" },
+        getBoundingClientRect: () => ({ top: 100 }),
+      };
+      clickCodeTab(tab3);
+      await Promise.resolve();
+      flushFrames();
+      assert.deepEqual(scrollBys, [[0, -140]]);
+    } finally {
+      domSub.unsubscribe();
+    }
   });
 });

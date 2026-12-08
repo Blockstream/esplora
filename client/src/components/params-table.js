@@ -1,4 +1,4 @@
-// rows: [{ name, optional, in, type, descHtml }]
+// rows: [{ name, optional, oneRequired, in, type, descHtml }]
 export const ParamsTable = ({ t, rows }) => {
   const showIn = rows.some(row => row.in)
   return <div className="params-table">
@@ -13,7 +13,7 @@ export const ParamsTable = ({ t, rows }) => {
         <span className="params-table-name">
           <code>{row.name}</code>
           <span className={row.optional ? 'params-table-optional' : 'params-table-required'}>
-            {row.optional ? t`Optional` : t`Required`}
+            {row.oneRequired ? t`One required` : row.optional ? t`Optional` : t`Required`}
           </span>
         </span>
         { showIn ? <span className="params-table-in">{row.in}</span> : '' }
