@@ -53,10 +53,101 @@
   line-height: 22px;
 }
 
-.asset-contract-table {
+.asset-contract-panels {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--page-gap);
+}
+
+.asset-contract-table,
+.asset-issuer-metadata,
+.asset-annotations {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.asset-contract-table:not(:only-child) .detail-grid-row {
+  flex-direction: column;
+}
+
+.asset-contract-panels .detail-field,
+.asset-annotations .detail-field {
+  flex-wrap: wrap;
+}
+
+.asset-contract-panels .detail-field-label,
+.asset-contract-panels .detail-field-content,
+.asset-annotations .detail-field-label,
+.asset-annotations .detail-field-content,
+.asset-contract-panels .table-header,
+.asset-annotations .table-header {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.asset-issuer-metadata .detail-grid,
+.asset-annotations .detail-grid {
+  margin: 0;
+}
+
+.asset-issuer-metadata dd.detail-field-content,
+.asset-annotations dd.detail-field-content {
+  margin: 0;
+  margin-left: auto;
+}
+
+.asset-issuer-metadata .detail-field-label {
+  text-transform: none;
+}
+
+.asset-metadata-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 32px 24px;
+  border: 1px dashed rgba(181, 189, 194, 0.25);
+  border-radius: 6px;
+}
+
+.asset-metadata-empty-title {
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.asset-metadata-empty-description {
+  max-width: 340px;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.asset-metadata-empty-link {
+  color: var(--foreground-link-color);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.asset-metadata-empty-link:hover,
+.asset-metadata-empty-link:focus-visible {
+  text-decoration: underline;
+}
+
+.asset-annotations-empty {
+  color: var(--foreground-muted);
+  font-size: 14px;
+}
+
+.asset-migrated-badge {
+  background-color: var(--surface-secondary-color);
+  color: var(--foreground-muted);
 }
 
 .asset-page > .transactions {
@@ -64,6 +155,10 @@
 }
 
 @media only screen and (max-width: 1328px) {
+  .asset-contract-panels {
+    grid-auto-flow: row;
+  }
+
   .asset-table {
     display: grid;
     grid-template-columns: 80px minmax(0, 1fr);
