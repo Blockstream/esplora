@@ -12,10 +12,23 @@ import {
   BurnIcon,
   CopyIcon,
   LinkIcon,
-  TxArrowsIcon
+  ShieldIcon,
+  TxArrowsIcon,
+  UserIcon
 } from '../components/icons'
 
 const staticRoot = process.env.STATIC_ROOT || ''
+const issuerMetadataDocsUrl = 'https://docs.liquid.net/docs/asset-registry-v2-issuer-api#set-a-custom-field'
+const assetTypeLabels = {
+  BOND: 'Bond',
+  EQUITY: 'Equity',
+  ETF: 'ETF',
+  ETP: 'ETP',
+  PORTFOLIO: 'Portfolio',
+  CLOSED_END_FUND: 'Closed-End Fund',
+  MUTUAL_FUND: 'Mutual Fund',
+  AMP_asset: 'AMP Asset'
+}
 
 export default ({ t, asset, assetTxs, goAsset, openTx, spends, tipHeight, loading, ...S }) => {
   if (!asset) return
@@ -50,6 +63,12 @@ export default ({ t, asset, assetTxs, goAsset, openTx, spends, tipHeight, loadin
       , contract_issuer_pubkey = contract.version === 2 ? contract.initial_issuer_pubkey : contract.issuer_pubkey
       , contract_entity = contract.entity || {}
       , registry = asset.registry || {}
+      , has_registry = !!asset.registry
+      , migrated = registry.initial_issuer_pubkey_source === 'migrated_legacy_record'
+      , registry_version = !has_registry ? 'N/A'
+          : migrated || (typeof contract.version === 'number' && contract.version >= 1) ? '2'
+          : contract.version === 0 && registry.initial_issuer_pubkey_source === 'registry_registration' ? '1'
+          : 'N/A'
       , precision = asset.precision != null ? asset.precision : 0
       , has_blinded_issuances =
           chain_stats.has_blinded_issuances || mempool_stats.has_blinded_issuances
@@ -127,6 +146,9 @@ export default ({ t, asset, assetTxs, goAsset, openTx, spends, tipHeight, loadin
 
             <div className="asset-table-details">
               <div className="asset-table-stats">
+                {!is_native_asset && has_contract
+                  ? <InfoStat title={t`REGISTRY VERSION`} value={registry_version} />
+                  : null}
                 {stats.map(stat => <InfoStat title={stat.title} value={stat.value} />)}
               </div>
               {asset.issuance_txin ? (
@@ -143,36 +165,44 @@ export default ({ t, asset, assetTxs, goAsset, openTx, spends, tipHeight, loadin
         </div>
 
         {!is_native_asset && has_contract ? (
-          <div className="table asset-contract-table">
-            <div className="table-header">
-              <div className="table-header-icon-container">
-                <AssetContractIcon/>
+          <div className="asset-contract-panels">
+            <div className="table asset-contract-table">
+              <div className="table-header">
+                <div className="table-header-icon-container">
+                  <AssetContractIcon />
+                </div>
+                <h2 className="table-header-title">{t`Contract`}</h2>
+                {migrated ? <StatusBadge className="asset-migrated-badge">{t`Migrated`}</StatusBadge> : null}
               </div>
-              <h1 className="table-header-title">{t`Contract`}</h1>
-            </div>
 
-            <div className="detail-grid">
-              <div className="detail-grid-row">
-                {detailField('DOMAIN', contract_entity.domain, null, t)}
-                {detailField(
-                  contract.version === 2 ? 'INITIAL ISSUER PUBKEY' : 'ISSUER PUBKEY',
-                  contract_issuer_pubkey,
-                  null,
-                  t,
-                  shortenValue(contract_issuer_pubkey)
-                )}
-              </div>
-              <div className="detail-grid-row">
-                {detailField('NAME', contract.name, null, t)}
-                {detailField('PRECISION', contract.precision, null, t)}
-              </div>
-              <div className="detail-grid-row">
-                {detailField('TICKER', contract.ticker, null, t)}
-                {detailField('VERSION', contract.version, null, t)}
+              <div className="detail-grid">
+                <div className="detail-grid-row">
+                  {detailField('DOMAIN', contract_entity.domain, null, t)}
+                  {detailField(
+                    contract.version === 2 ? 'INITIAL ISSUER PUBKEY' : 'ISSUER PUBKEY',
+                    contract_issuer_pubkey,
+                    null,
+                    t,
+                    shortenValue(contract_issuer_pubkey)
+                  )}
+                </div>
+                <div className="detail-grid-row">
+                  {detailField('NAME', contract.name, null, t)}
+                  {detailField('PRECISION', contract.precision, null, t)}
+                </div>
+                <div className="detail-grid-row">
+                  {detailField('TICKER', contract.ticker, null, t)}
+                  {detailField('VERSION', contract.version, null, t)}
+                </div>
               </div>
             </div>
+            {issuerMetadataPanel(registry.mutable, t)}
           </div>
         ) : null}
+
+        {!is_native_asset && has_contract
+          ? blockstreamAnnotationsPanel(asset.registry, t)
+          : null}
 
         <div className="transactions">
           {assetTxs
@@ -253,6 +283,142 @@ const detailField = (label, value, className, t, displayed_value = value) => {
           ? copyButton(value, t`Copy ${label.toLowerCase()}`)
           : null}
       </div>
+    </div>
+  )
+}
+
+const formatCustomMetadataValue = value =>
+  typeof value === 'string'
+    ? (value === '' ? '""' : value)
+    : value === undefined
+      ? 'N/A'
+      : JSON.stringify(value)
+
+const issuerMetadataPanel = (mutable, t) => {
+  const custom = mutable && mutable.custom
+      , fields = custom && typeof custom === 'object' && !Array.isArray(custom)
+          ? Object.entries(custom)
+          : null
+
+  return (
+    <div className="table asset-issuer-metadata">
+      <div className="table-header">
+        <div className="table-header-icon-container"><UserIcon /></div>
+        <h2 className="table-header-title">{t`Issuer Provided Metadata`}</h2>
+      </div>
+      {fields && fields.length ? (
+        <dl className="detail-grid">
+          {fields.map(([key, value]) =>
+            <div className="detail-field" key={key}>
+              <dt className="detail-field-label">{key}</dt>
+              <dd className="detail-field-content">
+                {formatCustomMetadataValue(value)}
+              </dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <div className="asset-metadata-empty">
+          {fields ? [
+            <p className="asset-metadata-empty-title">
+              {t`The issuer hasn't added any information yet.`}
+            </p>,
+            <p className="asset-metadata-empty-description">
+              {t`Issuers can add details such as a website, ISIN or maturity in the asset registry.`}{' '}
+              <a
+                className="asset-metadata-empty-link"
+                href={issuerMetadataDocsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t`How to add`} {'\u2192'}
+              </a>
+            </p>
+          ] : (
+            <p className="asset-metadata-empty-title">
+              {t`Custom metadata is unavailable.`}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const getBlockstreamAnnotations = (admin, t) => {
+  const fields = []
+  if (typeof admin.asset_type === 'string' && admin.asset_type !== '') {
+    fields.push({
+      key: 'asset_type',
+      label: t`ASSET TYPE`,
+      value: assetTypeLabels[admin.asset_type] || admin.asset_type
+    })
+  }
+  if (typeof admin.asset_class === 'string' && admin.asset_class !== '') {
+    fields.push({
+      key: 'asset_class',
+      label: t`ASSET CLASS`,
+      value: admin.asset_class
+    })
+  }
+  if (admin.featured === true) {
+    fields.push({
+      key: 'featured',
+      label: t`FEATURED`,
+      value: <StatusBadge variant="success">{t`Yes`}</StatusBadge>
+    })
+  }
+  if (admin.delisted === true) {
+    fields.push({
+      key: 'delisted',
+      label: t`DELISTED`,
+      value: <StatusBadge variant="warning">{t`Yes`}</StatusBadge>
+    })
+  }
+  if (admin.malicious === true) {
+    fields.push({
+      key: 'malicious',
+      label: t`MALICIOUS`,
+      value: <StatusBadge variant="danger">{t`Yes`}</StatusBadge>
+    })
+  }
+  if (typeof admin.admin_notes === 'string' && admin.admin_notes.trim() !== '') {
+    fields.push({
+      key: 'admin_notes',
+      label: t`ADMIN NOTES`,
+      value: admin.admin_notes
+    })
+  }
+  return fields
+}
+
+const blockstreamAnnotationsPanel = (registry, t) => {
+  const admin = registry && registry.admin
+      , hasAdminRecord = !!registry && (admin == null || (typeof admin === 'object' && !Array.isArray(admin)))
+      , fields = hasAdminRecord && admin ? getBlockstreamAnnotations(admin, t) : []
+
+  return (
+    <div className="table asset-annotations">
+      <div className="table-header">
+        <div className="table-header-icon-container"><ShieldIcon /></div>
+        <h2 className="table-header-title">{t`Blockstream Annotations`}</h2>
+      </div>
+      {fields.length ? (
+        <dl className="detail-grid">
+          {fields.map(({ key, label, value }) =>
+            <div className="detail-field" key={key}>
+              <dt className="detail-field-label">{label}</dt>
+              <dd className="detail-field-content">{value}</dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <p className="asset-annotations-empty">
+          {hasAdminRecord
+            ? t`Blockstream hasn't annotated this asset.`
+            : t`Blockstream annotations are unavailable.`}
+        </p>
+      )}
     </div>
   )
 }
