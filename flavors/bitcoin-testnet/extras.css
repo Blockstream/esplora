@@ -1,4 +1,5 @@
-.sub-nav .active:after {
+.sub-nav .active:after,
+.sub-nav a:active:after {
   background: #8C8C8C;
 }
 

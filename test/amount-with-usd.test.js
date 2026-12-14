@@ -4,7 +4,7 @@ const render = require("snabbdom-to-html");
 
 process.env.MENU_ACTIVE = "Bitcoin";
 
-const { formatSatWithUsd, formatOutAmount } = require("../client/src/views/util");
+const { formatSatWithUsd, formatOutAmount, satsToUsd } = require("../client/src/views/util");
 const { transactions } = require("../client/src/views/transactions");
 const t = require("../client/src/l10n").default.en;
 
@@ -34,6 +34,10 @@ test("handles zero, sub-cent, negative, and missing-price conversions", (ctx) =>
     assert.match(html, /amount-with-usd-secondary">N\/A/);
     assert.doesNotMatch(html, /USD/);
   }
+  assert.equal(satsToUsd(100_000, bitcoinPrice), 100);
+  assert.equal(satsToUsd(0, bitcoinPrice), 0);
+  assert.equal(satsToUsd(-1_000, bitcoinPrice), null);
+  assert.equal(satsToUsd(100_000, -1), null);
   assert.equal(logError.mock.callCount(), 2);
 
   assert.match(render(formatSatWithUsd(100, { bitcoinPrice: 0 })), /\$0\.00 USD/);
