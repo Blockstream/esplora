@@ -1,5 +1,6 @@
 export { dashBoard }       from './home'
 export { default as apiLanding } from './lander'
+export { default as docs }    from './docs'
 export { recentBlocks }       from './blocks-all'
 export { recentTxs }          from './transactions-all'
 export { default as block }   from './block'
@@ -16,6 +17,7 @@ if (process.env.IS_ELEMENTS) {
   exports.asset = require('./asset').default
 
   if (process.env.ASSET_MAP_URL) {
+    exports.assets = require('./assets').default
     exports.assetList = require('./asset-list').default
   }
 }

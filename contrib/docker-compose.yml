@@ -1,6 +1,6 @@
 services:
   esplora:
-    image: blockstream/esplora
+    image: ${ESPLORA_IMAGE:-blockstream/esplora}
     build:
       context: ../
       dockerfile: contrib/Dockerfile

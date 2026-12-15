@@ -6,6 +6,7 @@ import makeSearchDriver from './driver/search'
 import { Observable as O } from './rxjs'
 
 import main from './app'
+import { findDocsSection } from './views/docs'
 
 const apiBase = (process.env.API_URL || '/api').replace(/\/+$/, '')
 
@@ -15,6 +16,12 @@ const LOAD_TIMEOUT = process.env.PRERENDER_TIMEOUT || 30000
 
 // should not be necessary following https://github.com/cyclejs/cyclejs/pull/874
 const ModulesForHTML = Object.values(require('snabbdom-to-html/modules'))
+
+export const renderStatus = state =>
+  state.view == 'notFound' ? 404
+  : state.view == 'docs' && state.docs && !findDocsSection(state.docs, state.docsSectionPath) ? 404
+  : state.view == 'error' ? state.error.status || 400
+  : 200
 
 export default function render(pathname, args='', body, locals={}, cb) {
 
@@ -31,9 +38,7 @@ export default function render(pathname, args='', body, locals={}, cb) {
     cb(null, data || {
       html: locals.isHead ? '' : lastHtml
     , title: lastState.title
-    , status: lastState.view == 'notFound' ? 404
-            : lastState.view == 'error' ? lastState.error.status || 400
-            : 200
+    , status: renderStatus(lastState)
     })
   }
 
@@ -72,6 +77,7 @@ export default function render(pathname, args='', body, locals={}, cb) {
   , storage: _ => ({ local: { getItem: key => O.of(locals[key]) } })
   , scanner: _ => O.empty()
   , search: makeSearchDriver(apiBase)
+  , autocomplete: _ => O.empty()
   , state: state$ => O.from(state$).subscribe(stateUpdate)
   // unblinding is disabled with server-side rendering
   , blinding: _ => O.empty(),

@@ -1,6 +1,9 @@
 #!/bin/bash
 
-[[ -d node_modules ]] || npm install
+if [[ ! -d node_modules ]]; then
+  echo "Missing prerender dependencies. Run npm ci at the repository root." >&2
+  exit 1
+fi
 
 if [ "$1" == "--cluster" ]; then
   file=cluster
