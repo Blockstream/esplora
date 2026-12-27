@@ -1,12 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
+const { calculateFeerates } = require("../client/src/util");
 const {
   feeRateClass,
   estimateTypicalTransactionFeeUsd,
   feerateCutoff,
   getConfEstimate,
   getFeeTierBoundaries,
+  getMempoolDepth,
 } = require("../client/src/lib/fees");
 
 test("validates and applies fee tier boundaries", () => {
@@ -66,4 +68,26 @@ test("estimates a typical transaction fee in dollars", () => {
   assert.equal(estimateTypicalTransactionFeeUsd(50_000, undefined), null);
   assert.equal(estimateTypicalTransactionFeeUsd(-50_000, 12), null);
   assert.equal(estimateTypicalTransactionFeeUsd(50_000, -12), null);
+});
+
+test("keeps a zero fee available for transaction analysis", () => {
+  const { feerate, effectiveFeerate } = calculateFeerates({ fee: 0, weight: 400 });
+
+  assert.equal(feerate, 0);
+  assert.equal(effectiveFeerate, 0);
+  assert.equal(getConfEstimate({ 2: 1, 6: 0.5 }, effectiveFeerate), -1);
+  assert.equal(
+    getMempoolDepth([[2, 100000], [1, 50000]], effectiveFeerate),
+    150000,
+  );
+});
+
+test("distinguishes discounted zero fees from missing fee data", () => {
+  const tx = { weight: 400, discount_vsize: 80 };
+  for (const fee of [0, 100, null, undefined]) {
+    const result = calculateFeerates({ ...tx, fee });
+    assert.equal(result.feerate, fee == null ? null : fee / 100);
+    assert.equal(result.discountFeerate, fee == null ? null : fee / 80);
+    assert.equal(result.effectiveFeerate, result.discountFeerate);
+  }
 });

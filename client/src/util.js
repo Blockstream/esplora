@@ -64,9 +64,10 @@ export const outTotal = tx =>
 export const isNativeOut = vout => (!vout.asset && !vout.assetcommitment) || vout.asset === nativeAssetId
 
 export const calculateFeerates = (tx, mempool, feeEst) => {
-  const feerate = tx.fee ? tx.fee / tx.weight * 4 : null;
-  const discountFeerate = tx.fee && tx.discount_vsize ? tx.fee / tx.discount_vsize : null;
-  const effectiveFeerate = discountFeerate ? discountFeerate : feerate;
+  const hasFee = tx.fee != null;
+  const feerate = hasFee ? tx.fee / tx.weight * 4 : null;
+  const discountFeerate = hasFee && tx.discount_vsize ? tx.fee / tx.discount_vsize : null;
+  const effectiveFeerate = discountFeerate != null ? discountFeerate : feerate;
   return { tx, mempool, feeEst, feerate, discountFeerate, effectiveFeerate };
 }
 

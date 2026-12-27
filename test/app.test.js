@@ -587,6 +587,33 @@ const statusBadgeKeys = (vnode) => transactionStatusBadge(vnode).children
 
 const countOccurrences = (text, search) => text.split(search).length - 1;
 
+test("a zero-fee transaction finishes loading its ETA when estimates arrive", () => {
+  const responses = {
+    tx: new Subject(),
+    mempool: new Subject(),
+    "fee-est": new Subject(),
+  };
+  const sinks = main(makeSources({
+    responseStreams: responses,
+    route: makeTxRoute(txPageTxid),
+  }), pollingOptions(new TestScheduler(() => {})));
+  let html;
+  sinks.DOM.subscribe(vnode => { html = render(vnode); });
+
+  const tx = makeTx(txPageTxid);
+  tx.fee = 0;
+  tx.vin = [{ txid: "b".repeat(64), vout: 0, sequence: 0xffffffff }];
+  tx.vout[0].value = 0;
+  responses.tx.next(O.of({ body: tx }));
+  responses.mempool.next(O.of({ body: { fee_histogram: [[2, 150000]] } }));
+  assert.match(html, /Loading\.\.\./);
+
+  responses["fee-est"].next(O.of({ body: { 2: 1, 6: 0.5 } }));
+  assert.match(html, /0\.00 sat\/vB/);
+  assert.match(html, /Unknown/);
+  assert.match(html, /0\.15 vMB from tip/);
+});
+
 test("requests transaction status once per new tip, even after losing focus", () => {
   const page = setupTxPage();
 
